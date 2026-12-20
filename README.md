@@ -9,7 +9,7 @@ horde that hears your running, your engine and your gunshots. The cars and the d
 > An early mod on a young modding scene. It works — but **expect bugs**: crashes, missing models,
 > odd spawns. Test it, report what breaks, enjoy the apocalypse.
 >
-> **Version 0.3.10** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
+> **Version 0.3.11** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
 > **Vodka (0.7.7 → 0.8.1)** and **Larp**. Prebuilt binaries: the **Releases** page of this repo.
 > *(Numbering: the mod is pre-1.0. The version markers in the source comments and the older
 > changelog entries keep the old `3.x` numbers of the same work — v3.8 = 0.3.8, v3.9 = 0.3.9.)*
@@ -47,11 +47,17 @@ the game's own adopted parked cars are left where they are — they were never t
   dressed, doors open, counted toward your Parked Car Count), which costs no spawns and no streaming.
   Switch **Keep Original Parked Cars** off and the mod zeroes the parked fleet and supplies its own.
 - **Enable fills the block you are standing in — fast.** The mod asks the game for many cars, roadblocks
-  and zombies **at once** (its own async spawn pipeline keeps up to two dozen creates in flight instead
-  of building one every few seconds), so the neighbourhood is populated within seconds. Every spawn
-  band works close at first (cars and traffic from 25 m out, roadblocks from 40 m, the dead across
-  30..250 m); once the counts are met the no-pop-in bands come back (cars/traffic 150..200 m, zombies
-  230..270 m) so nothing appears in front of the camera while you drive.
+  and zombies **at once** (its own async spawn pipeline keeps up to a dozen creates in flight instead of
+  building one every few seconds), so the neighbourhood is populated within seconds. Every spawn band
+  works close at first (cars and traffic from 25 m out, roadblocks from 40 m, the dead across 30..250
+  m); once the counts are met the no-pop-in bands come back (cars/traffic 150..200 m, zombies 230..270
+  m) so nothing appears in front of the camera while you drive.
+- **The city stocks up ahead of you as you drive.** Once the enable fill is done, fresh spawns form on
+  the far rings — and about six spawns in ten form in a cone **in the direction you are facing**, so the
+  wrecks and the dead gather in your path instead of only behind you. The rest stay uniform, and the
+  enable fill itself is still all-around. If the game's create system ever stalls, the mod pauses issuing
+  and lets it catch up instead of forcing spawns into it (0.3.11: this is what used to jam the whole
+  pipeline and leave the streets empty while driving).
 - **Cars left behind.** Driverless cars — some police or military — and abandoned traffic standing
   in real lanes, engines off, **about three cars in four with a door, bonnet or trunk hanging
   open**. Nothing is locked: ram one and it rolls, take the wheel of any of them. Driverless police
@@ -89,6 +95,12 @@ to pick the new ones up.
   **0.3.10:** a create that stalls is watched but **no longer counts against the in-flight cap**, so a
   batch of stuck creates cannot starve the other spawn kinds (the old shared cap let a few stalled
   parked/zombie creates block abandoned traffic at "0 of N" for minutes).
+  **0.3.11:** a stall can no longer kill the whole session. A stalled create used to be given up on only
+  after **10 minutes** — longer than most sessions — so a batch of stuck creates pinned the pipeline's
+  total cap and **every** spawn kind died while driving ("nothing spawns when i drive away"). Now the
+  concurrency is halved (fewer stalls), a stalled create is given up on after **75 s** (the pipeline
+  self-heals instead of jamming for the session), and once 8 tasks are stalled the mod **stops issuing**
+  into the drowning create system rather than forcing more creates into it.
 - **Loading a save right after disabling is now safe** (0.3.10). While a load/transition is in
   progress the mod calls **no game natives at all** and goes silent until the world settles — this is
   the fix for the *enable → disable → load* crash.
@@ -110,8 +122,8 @@ Open `ViceHook.log` (next to `ViceHook.dll`) first — it says what loaded and w
 | Streets not empty | Check **Empty Streets** and **Sweep Random Events** are on. If the *parked* cars are the issue, that is **Keep Original Parked Cars** doing its job (on by default: only traffic goes) — switch it off to have the mod clear the parked fleet and spawn its own. |
 | Cars in low detail that vanish when hit | A timed-out spawn orphan. 0.3.9 reaps every create itself (adopts or removes it), so these should be gone — if you still see one, report it with the log. |
 | Stutter while driving | 0.3.8 removed the heavy per-frame work (the 120 ms ticks) and 0.3.9 keeps the tick light while spawning async. If your machine still struggles, lower the counts: the sweep and the spawn caps are the cost. |
-| No zombies / no cars after driving away | The living count is always topped up on the ~250 m circle through the async pipeline — drive a little and watch the **Status** rows. A "· N remembered" count is dead asleep in the world, waiting to return where it fell. |
-| Abandoned traffic stuck at "0 of N" | The log's `traffic: … alive + … in flight of N (cap …)` line says why: if the cap is full the spawns are waiting on a drowned create system (0.3.10 keeps stalled creates from blocking this), if the cap has room the blocker is placement or the model table. Report the log. |
+| No zombies / no cars after driving away | **Fixed in 0.3.11** — the create pipeline used to jam (stalled creates pinned the cap for the whole session) and every spawn kind died while driving. The living count is now always topped up on the ~250 m circle and fresh spawns bias toward the way you are driving; drive a little and watch the **Status** rows. A "· N remembered" count is dead asleep in the world, waiting to return where it fell. |
+| Abandoned traffic stuck at "0 of N" | The log's `traffic: … alive + … in flight of N (cap …)` line says why: if the cap is full the spawns are waiting on a drowned create system — 0.3.10 stopped stalled creates from blocking the others and 0.3.11 stops issuing into a drowning system and drains stalls after 75 s, so this should self-heal now. If the cap has room, the blocker is placement or the model table. Report the log. |
 | World empty after disabling | Load your last save (instant, and safe since 0.3.10), or drive a little and give it ~20 s. |
 | Crash on *enable → disable → load* | Fixed in 0.3.10: the mod now goes silent during any load/transition (`Dead City: load/transition detected` in the log). If it still crashes, report the log with the crash. |
 

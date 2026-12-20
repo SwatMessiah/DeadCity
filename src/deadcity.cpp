@@ -13,6 +13,21 @@
 // switching Parked Cars, Abandoned Traffic, Police Roadblocks, Wandering Zombies or Dynamic Waves
 // on turns Empty Streets on automatically, so no live drivers or pedestrians share the streets.
 //
+// v0.3.11: the dynamic-spawn fix + the driving-direction bias (owner, 0.3.10 session: "traffic spawns
+// now -> but little SLOW and to close to the player ... BUT ONLY AT THE BEGINNING -> when i continue
+// driving further away .. nothing spawns again???"). The 0.3.10 log proved the async create pipeline
+// JAMMED: the 24-deep enable prefill saturated the game's create system the moment he started driving,
+// ~24 tasks stalled and went late, and a late task is only given up after kLateMax — 600 s, i.e. NEVER
+// in a session this short. They pinned g_pending at the hard total cap, createCapFull() stayed true and
+// EVERY spawn kind died for the rest of the session (the streets drained to 0 while he drove). Three
+// fixes: concurrency halved (kCreateMax 24 -> 12, so the prefill no longer floods the system into a
+// stall), late tasks drained ~8x faster (kLateMax 600 -> 75 s, so a stall self-heals instead of lasting
+// the session), and a DROWN GATE — once kLateBackoff (8) tasks are stalled the create system is not
+// serving, so the mod stops issuing into it entirely instead of forcing more creates and hitting the
+// cap. Plus the owner's "maybe you can also focus at the driving direction": 60% of fresh spawns now
+// form in a ~120 deg cone around the way he is facing (ringAngle), so the city stocks up AHEAD as he
+// drives into it; the other 40% stays uniform and the enable prefill is still all-around.
+//
 // v2.5: the cars belong to places too. Fresh vehicles spawn 150..200 m out — never at your feet,
 // so none pops into view when the camera turns — and anything culled for distance is remembered
 // (spot, heading, model, damage, burst tyre, open door, and every roadblock prop) and restored
@@ -234,7 +249,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.10";
+const char kDeadCityVersion[] = "0.3.11";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -1815,6 +1830,26 @@ Model* pickFrom(Model* table, size_t count, Model** ok, int cap) {
     return n ? ok[rndInt(0, n - 1)] : nullptr;
 }
 
+// v0.3.11 (owner: "maybe you can also focus at the driving direction??"): the angle a FRESH spawn's
+// ring point is picked at. 60% of them form in a ~120 deg cone around the way the player is facing, so
+// the city stocks up AHEAD of him as he drives into it (the dead and the wrecks gather in his path);
+// the other 40% stays uniform so there is always coverage all around. During the enable prefill there
+// is NO bias — the prefill fills the whole neighbourhood in every direction (the owner's "PREFILL the
+// area around the player"). GTA heading h (degrees, CCW from north): forward = (-sin h, cos h), which
+// is the ring's math angle 90 deg + h — verified against the roadblock code's own convention.
+float ringAngle() {
+    if (g_prefill) return rndF(0.f, 6.2831853f);
+    if ((rnd() % 100) < 60) {
+        float h = 0.f;
+        const Vehicle v = myVehicle();
+        const Ped p = me();
+        if (exists(v)) h = ENTITY::GET_ENTITY_HEADING(v);
+        else if (exists(p)) h = ENTITY::GET_ENTITY_HEADING(p);
+        return (1.5707963f + h * 0.017453292f) + rndF(-1.05f, 1.05f);  // facing, up to ~60 deg off
+    }
+    return rndF(0.f, 6.2831853f);
+}
+
 // Placement: prefer the exact spot of a nearby driverless ambient car (real street positions, real
 // heading); otherwise a real road spot in the NO-POP-IN BAND (owner, 2026-12-18: fresh cars
 // form 150..200 m out, never at your feet, so turning the camera never catches one appearing) —
@@ -1865,7 +1900,7 @@ bool placeCar(Vector3& pos, float& heading, Vehicle& replace) {
     if (roadSpot(c, bandLo, bandHi, pos, heading)) return true;
     // Pass 2 — no road anywhere in the band: bare ground, ground-snapped, but never submerged.
     for (int tries = 0; tries < 12; ++tries) {
-        const float a = rndF(0.f, 6.2831853f);
+        const float a = ringAngle();  // v0.3.11: biased ahead of the player (see ringAngle)
         const float d = rndF(bandLo, bandHi);
         const float x = c.x + cosf(a) * d, y = c.y + sinf(a) * d;
         float gz;
@@ -1928,12 +1963,24 @@ const uint64_t kCreateObject = 0xB5D931480F975EE7ull, kCreateVehicle = 0xE964952
                kCreatePed = 0x84FAC91ED5FE7B56ull;
 const uint64_t kRequestModel = 0x9DB903CF05D701C5ull, kHasModelLoaded = 0x622A2E49ED7C4747ull;
 
-const int kCreateMax = 24;       // in-flight creates: the game's create system is capacity-parallel
+const int kCreateMax = 12;       // in-flight creates: the game's create system is capacity-parallel
                                  // (Kerosene 0.13.1: "when room came back every one of them landed"),
-                                 // so this is the throughput throttle, not a serialization
+                                 // so this is the throughput throttle, not a serialization. v0.3.11:
+                                 // 24 -> 12 — the owner's 0.3.10 log showed the 24-deep enable prefill
+                                 // SATURATING the create system the moment he started driving (streaming
+                                 // load): ~24 tasks stalled at once, went late, and pinned the whole
+                                 // pipeline. Half the concurrency stalls far less and still fills fast
+                                 // (warm models complete in a few frames; the game builds in parallel).
 const double kLateSec = 20.0;    // a task still running past this is on the late list (logged)
-const double kLateMax = 600.0;   // a late task older than this is given up on (its handle stays pinned)
-const int kLateBackoff = 8;      // this many late tasks = the game is drowning: back the mod off
+const double kLateMax = 75.0;    // a late task older than this is given up on (its handle stays pinned).
+                                 // v0.3.11: 600 -> 75 — THE jam fix. The owner's log: ~38 stalled creates
+                                 // sat in g_pending for the whole session (600 s = never given up in a
+                                 // 7-min session), the total hit the hard cap, createCapFull() stayed true
+                                 // and EVERY spawn kind died for the rest of the session ("nothing spawns
+                                 // when i drive away"). 75 s drains a stall ~8x faster so the pipeline
+                                 // self-heals; the pinned-handle leak stays bounded by the drown gate.
+const int kLateBackoff = 8;      // this many late tasks = the game is drowning: back the mod off AND
+                                 // (v0.3.11) stop issuing into it entirely (the drown gate in createCapFull)
 const double kRefuseWindow = 5.0;  // a refusal only counts against its model when something else
                                    // was landing in the same window (see noteFail)
 const double kDecaySec = 10.0;      // the blacklist self-heal interval
@@ -2135,9 +2182,22 @@ int activeCreates() {
         if (p.lateAt == 0) ++n;
     return n;
 }
-const int kHardCreateMax = kCreateMax + 16;
+// v0.3.11: how many creates are on the late watch list RIGHT NOW. collectCreates (the tick) refreshes
+// it every frame; the batches (worker fiber, same thread) read it through createCapFull below.
+int g_lateNow = 0;
+const int kHardCreateMax = 48;  // v0.3.11: a pure safety bound (was kCreateMax + 16 = 40, which was the
+                                // thing that JAMMED — see kLateMax). With the active cap (12) + the drown
+                                // gate (8 late) the total stays near ~20, so this never binds; it only
+                                // catches a pathological accumulate.
 bool createCapFull() {
-    return activeCreates() >= kCreateMax || (int)g_pending.size() >= kHardCreateMax;
+    // v0.3.11 — three gates, in order of how much they should bind:
+    // (1) the throughput throttle: at most kCreateMax creates in flight at once;
+    // (2) the DROWN GATE: once kLateBackoff tasks are stalled the game's create system is not serving —
+    //     stop issuing into it (the old code kept issuing, hit the hard cap and died for the session);
+    // (3) the hard total bound, a safety net only.
+    if (activeCreates() >= kCreateMax) return true;
+    if (g_lateNow >= kLateBackoff) return true;
+    return (int)g_pending.size() >= kHardCreateMax;
 }
 // The fails cell of a pending's model, whatever the table (Model and ZModel differ in layout —
 // fails sits at a different offset in each — so the zombie kinds are cast back to ZModel*. The
@@ -2500,6 +2560,9 @@ void collectCreates() {
             case CK_BLK_RECALL_PROP: adoptBlockRecallProp(ent, p); break;
         }
     }
+    // v0.3.11: publish the late count for the drown gate in createCapFull (the batches read it this
+    // same tick — collectCreates runs at the very top of deadCityTick, before any job is posted).
+    g_lateNow = late;
     // A deep late list means the game's create system is drowning: back the whole mod off (the
     // v3.8 throttle reads g_spawnBackoffUntil) instead of forcing more creates into it.
     if (late >= kLateBackoff) g_spawnBackoffUntil = g_tNow + kBackoffSec;
@@ -2641,7 +2704,7 @@ float surfaceZ(float x, float y, float fallback) {
 // the overlap is what burst them apart.
 bool roadSpot(const Vector3& c, float lo, float hi, Vector3& pos, float& heading) {
     for (int tries = 0; tries < 12; ++tries) {
-        const float a = rndF(0.f, 6.2831853f);
+        const float a = ringAngle();  // v0.3.11: biased ahead of the player (see ringAngle)
         const float d = rndF(lo, hi);
         Vector3 at{};
         at.x = c.x + cosf(a) * d;
@@ -3211,7 +3274,7 @@ void spawnZomBatch(int budget) {
         bool placed = false;
         Vector3 spot{};
         for (int tries = 0; tries < 12 && !placed; ++tries) {
-            const float a = rndF(0.f, 6.2831853f);
+            const float a = ringAngle();  // v0.3.11: biased ahead of the player (see ringAngle)
             // v3.8: the enable prefill spreads the dead over the whole 30..250 m neighbourhood; the
             // steady ring afterwards stays the 230..270 m circle (out of the player's face, nothing
             // pops in while driving).
@@ -3773,7 +3836,7 @@ void trimRecs(const Vector3& pc) {
 // are refused (inWater): a coastal ring point would otherwise drop the dead on the sea surface.
 bool zomSpot(const Vector3& c, float lo, float hi, Vector3& out) {
     for (int tries = 0; tries < 12; ++tries) {
-        const float a = rndF(0.f, 6.2831853f);
+        const float a = ringAngle();  // v0.3.11: biased ahead of the player (see ringAngle)
         const float d = rndF(lo, hi);
         const float x = c.x + cosf(a) * d, y = c.y + sinf(a) * d;
         float gz;

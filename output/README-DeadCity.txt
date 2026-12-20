@@ -1,5 +1,5 @@
 ================================================================================
- DEAD CITY 0.3.10 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
+ DEAD CITY 0.3.11 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
 ================================================================================
 
  VERSIONING: the mod is pre-1.0. The version markers in the source and the older
@@ -35,6 +35,28 @@ EVER RESPOND: the parked police cars are loot only, the wanted level is
 kept at zero and random cops never spawn while the addon is on.
 
 
+--------------------------------------------------------------------------------
+ WHAT IS NEW IN 0.3.11 (2026-12-20) - the dynamic-spawn fix + the driving bias
+--------------------------------------------------------------------------------
+  * NOTHING SPAWNS WHILE DRIVING ANYMORE. The 0.3.10 log proved the async create
+    pipeline JAMMED: the enable prefill (24 creates at once) saturated the game's
+    create system the moment driving started, ~24 tasks stalled and went "late",
+    and a late task was only given up after 10 MINUTES - longer than most sessions.
+    They pinned the pipeline's total cap, createCapFull() stayed true, and EVERY
+    spawn kind died for the rest of the session (the streets drained to 0 while
+    driving). Three fixes: concurrency halved (12 creates in flight, so the prefill
+    no longer floods the system into a stall), a stalled task is given up after 75 s
+    instead of 10 minutes (the pipeline self-heals), and once 8 tasks are stalled
+    the mod STOPS ISSUING into the drowning create system instead of forcing more
+    creates into it.
+  * THE CITY STOCKS UP AHEAD OF YOU. About six fresh spawns in ten now form in a
+    ~120 degree cone around the way you are facing (cars, traffic, roadblocks and
+    zombies), so the wrecks and the dead gather in your path as you drive into it.
+    The other 40% stays uniform, and the enable fill itself is still all-around.
+    Remembered spawns (the ones that return where they fell) are unaffected.
+  * Spawn bands are unchanged: fresh spawns already form 150 m+ out (traffic
+    150-180/260 m, parked cars 150-200 m, zombies 230-270 m). What felt "too
+    close" was the jam killing the refills, not the bands.
 --------------------------------------------------------------------------------
  WHAT IS NEW IN 0.3.10 (2026-12-20) - the load-safe disable + the traffic fix
 --------------------------------------------------------------------------------
@@ -644,6 +666,19 @@ STATUS
     pipeline fires many creates at once (no 300-frame stalls to count), a refusal
     only counts against a model when other spawns are landing in the same moment,
     and the blacklist self-heals so a flood cannot kill all three zombie models.
+   * The whole session stopped spawning while driving (v0.3.10 and earlier): the
+     async create pipeline JAMMED. The enable prefill (24 creates at once)
+     saturated the game's create system, ~24 tasks stalled and went "late", and a
+     late task was only given up after 10 MINUTES - longer than most sessions. They
+     pinned the pipeline's total cap, createCapFull() stayed true, and EVERY spawn
+     kind died for the rest of the session (the log showed the cap frozen at
+     "0-2 active / 39-40 total" and endless "not done after 300 frames"). Fixed in
+     v0.3.11: concurrency halved (12 in flight, so the prefill no longer floods the
+     system into a stall), a stalled task is given up after 75 s instead of 10
+     minutes (the pipeline self-heals), and once 8 tasks are stalled the mod stops
+     issuing into the drowning create system instead of forcing more creates into
+     it. If the streets still drain while driving, report the log - the new
+     "traffic: ... cap N active / N total" line shows exactly what is happening.
  * The city used to stay empty when you drove away (v2.9 and earlier):
    zombie discovery formed only one small knot per 250 m, so the streets
    ahead stayed empty and the city drained into memories. Fixed in v3.0 -

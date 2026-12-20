@@ -3,7 +3,7 @@
 > **Internal doc:** the full feature table, the design rationale and the per-version history of the
 > mod. The user-facing front page is [`../README.md`](../README.md).
 >
-> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.10`** (next `0.3.11`).
+> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.11`** (next `0.3.12`).
 > The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.9 = 0.3.9**,
 > v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`.
 > The single source of the number is the constant `kDeadCityVersion`.
@@ -707,6 +707,47 @@ Implementation notes, for anyone reading the source:
   N"`) every 10 s whether or not anything went, so a collection problem is tellable apart from a rule
   problem. Version **0.3.10**; both builds rebuilt clean, `dumpbin /exports` clean, only `DeadCity.asi`
   shipped to the game folders (the standalone stays a release artifact in `output\`).
+
+- **The dynamic-spawn fix + the driving-direction bias (v0.3.11)**: three owner reports on the 0.3.10
+  install (Vodka 0.8.1, ViceHook 0.20.0): *"traffic spawns now -> but little SLOW and to close to the
+  player -> it should spawn like already 150m or more around the player (maybe you can also focus at the
+  driving direction??)"*, *"BUT ONLY AT THE BEGINNING -> when i continue driving further away.. nothing
+  spawns again??? there must be an issue, is anything limiting to the first enable area OR failing to
+  spawn when some are remembered???"*. **(1) The bands were already correct** — steady-state fresh spawns
+  form 150 m+ out (traffic `trafBandLo()` 150 / `trafBandHi()` 180–260, parked cars 150–200 via
+  `placeCar`, zombies 230–270 via `zomSpot`/the refiller), and the memory reservation was **not**
+  starving spawns (`resCars/resTraf/resBlk` cap at `kRecallReserve` 8). What felt "too close" and "only at
+  the beginning" was the **create pipeline jamming**. **(2) The jam, proven from the owner's log:** the
+  24-deep enable prefill saturated the game's create system the moment he started driving; ~24 tasks
+  stalled and went late after `kLateSec` 20 s, but a late task is only given up after `kLateMax` — **600 s,
+  i.e. never in a ~7-min session**. They pinned `g_pending` at the hard total cap (`kHardCreateMax` 40),
+  `createCapFull()` stayed true forever, **every batch fell back to sync spawns**, sync also timed out
+  (`spawnPed: not done after 300 frames` spam), and the streets drained to 0 for the rest of the session
+  (the log's cap line frozen at `0-2 active / 39-40 total`). **Fix, three parts:** `kCreateMax` **24 → 12**
+  (halve the concurrency so the prefill no longer floods the system into a stall); `kLateMax` **600 → 75**
+  (a stall self-heals ~8× faster instead of lasting the session — the bounded pin leak is accepted, early
+  unpin corrupts the heap, so a late task is **never** unpinned); and a **drown gate** — a new global
+  `g_lateNow` (refreshed by `collectCreates` each tick) plus `kHardCreateMax` **40 → 48** (now a pure
+  safety bound): `createCapFull()` = `activeCreates() >= kCreateMax` **OR `g_lateNow >= kLateBackoff` (8)**
+  **OR total >= kHardCreateMax` — once 8 tasks are stalled the create system is not serving, so the mod
+  stops issuing into it entirely instead of forcing more creates and hitting the cap. **(3) The driving
+  bias (owner's "maybe you can also focus at the driving direction"):** new `ringAngle()` helper — **60%**
+  of fresh spawns pick a ring angle in a **~120° cone around the way the player is facing**
+  (`facing = 90° + heading`, heading from `myVehicle()` if present else `me()` via
+  `ENTITY::GET_ENTITY_HEADING`; GTA heading h is degrees CCW-from-north, forward = (−sin h, cos h) = math
+  angle 90°+h, verified against the roadblock code's own convention), the other **40%** stays uniform so
+  there is always all-around coverage; **during the enable prefill there is no bias** (`g_prefill` →
+  uniform — the prefill fills the whole neighbourhood in every direction). Wired into the four
+  fresh-placement ring sites: `roadSpot`, `placeCar` pass 2, `spawnZomBatch` (the refiller — it has its own
+  inline ring, not `zomSpot`), and `zomSpot`. **Recall batches are untouched** (they use recorded
+  positions — correct by design: the dead and cars return exactly where they fell, not where you are
+  facing). No new menu toggle (the bias is mild and always-on, per the owner's framing). Version
+  **0.3.11**; both builds rebuilt clean first try, `dumpbin /exports` clean (3 names), both binaries carry
+  `0.3.11`; only `DeadCity.asi` shipped to the game folders (the standalone stays a release artifact in
+  `output\`). **Deferred (owner: "BUT FIRST FOCUS ON THE SPAWN FIXING"):** the load-save crash — the
+  13:07:53 crash happened during **normal driving with no load transition** (same `0x80000003` at
+  `larp-image+0x3DDE8AD`, last natives all Kerosene), so the 0.3.10 load gate may not cover this crash
+  class; revisit after the spawn fix is verified in game.
 
 ---
 
