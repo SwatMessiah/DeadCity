@@ -5,12 +5,12 @@
 # workflow (copy the builds to output\ and to the live game mods folder) is
 # unaffected.
 
-# Built binaries + the shipping folder. NOTE: `output/*` (not `output/`) so the
-# guide below can still be tracked — git cannot re-include a file whose parent
-# directory is excluded.
-output/*
-!output/README-DeadCity.txt
+# Built binaries + the shipping folder. output/ is ignored ENTIRELY — the .asi
+# files, the release ZIPs and the ship guide all stay out of git and ship via
+# the GitHub Releases instead.
+output/
 *.asi
+*.zip
 
 # MSVC build artifacts (build.bat / build_standalone.bat produce these)
 *.obj
