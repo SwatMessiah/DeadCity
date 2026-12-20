@@ -24,5 +24,7 @@ SOFTWARE.
 
 Parts that Dead City vendors or builds on keep their own licenses — Kerosene and the ViceHook SDK
 are MIT, the GTA VI native data is CC BY 4.0 (data only). They are listed in
-[CREDITS.md](CREDITS.md); their license texts and notices travel with the files they belong to
-(`include/`, `sdk/vicehook/`).
+[CREDITS.md](CREDITS.md); the license texts travel with the files they belong to: Kerosene's MIT
+license is `include/Kerosene-LICENSE` (next to the vendored `include/kerosene_addon.h`), and
+ViceHook's MIT license and third-party notices are `sdk/vicehook/LICENSE` and
+`sdk/vicehook/NOTICE.md`.
