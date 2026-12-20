@@ -3,7 +3,7 @@
 > **Internal doc:** the full feature table, the design rationale and the per-version history of the
 > mod. The user-facing front page is [`../README.md`](../README.md).
 >
-> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.11`** (next `0.3.12`).
+> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.12`** (next `0.3.13`).
 > The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.9 = 0.3.9**,
 > v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`.
 > The single source of the number is the constant `kDeadCityVersion`.
@@ -748,6 +748,44 @@ Implementation notes, for anyone reading the source:
   13:07:53 crash happened during **normal driving with no load transition** (same `0x80000003` at
   `larp-image+0x3DDE8AD`, last natives all Kerosene), so the 0.3.10 load gate may not cover this crash
   class; revisit after the spawn fix is verified in game.
+
+- **The fresh reset + the exact hand-back (v0.3.12)**: two owner reports on the 0.3.11 install
+  (Vodka 0.8.1, ViceHook 0.20.0): *"enable -> disable -> enable SHOULD RESET EVERYTHING NOTHING
+  REMEMBERED NOTHING SPAWNED LIKE A FRESH ENABLE"* and *"WHEN I DISABLE IT TO RESTORE THE ORIGNAL GAME
+  STATE EXACTLY AS BEFORE ENABLING THE DEADCITY MOD"* (after a disable he *"CANT USE RYDME AND ALSO NOT
+  SCOOTERBROS"* — two terms that stayed unidentified; the fixes below are the two confident ones).
+  **(1) The reset bug, root-caused:** `applyAll()` (the re-enable path) did `g_clearWant = 0` — which
+  **cancels the clear the disable had queued** (`handBack` → `wantClear`, the v3.8 deferred clear that
+  runs when the worker is quiet) — and `g_restoreUntil = 0`, which cancels the restore window's re-clear
+  net. So when a disable landed while a spawn job was in flight (the common case: `jobBusy()` is true
+  most of the time because the sync `spawn*T` wrappers wait between frames), the queued clear was thrown
+  away, the previous session's spawns **and** its memories survived the re-enable, the counts read as
+  met, and no fresh prefill ran. **Fix — a `g_resetPending` gate:** `applyAll()` now computes `dirty`
+  (any spawn list, either memory store, or `g_clearWant` non-empty); if dirty it queues
+  `wantClear(kClearAll)` (`clearZoms` in the mask clears both memory stores), sets `g_resetPending` +
+  `g_resetAt`, and **skips `prefillStart()`**; if not dirty it clears the flag. The tick (right after
+  `clearWantPass`) completes the reset once `spawnsEmpty()` (all four spawn lists + `g_recs` + `g_vrecs`
+  empty) **and** the async create queue has drained (`g_pending.empty()`, with a `kResetMax` 30 s safety
+  valve so a create that never lands cannot block the reset forever) — then `prefillStart()`. While
+  `g_resetPending`: `managerPass` is gated (no spawning / recall / waves into a half-cleared city), the
+  collector **deletes** landing creates instead of adopting them, parked-car adoption in `sweepAmbient`
+  is gated (it would re-fill `g_cars` and stall `spawnsEmpty()`), and `shotCheck`'s `maybeWave` is
+  gated. `handBack`, init and shutdown all clear `g_resetPending`. **(2) The adopted-car leak:** *Keep
+  Original Parked Cars* ADOPTS the game's own parked cars — `keepCar` makes them mission entities with
+  the engine and both fire types off, `dressCar` damages them, `openRandomDoor` flings a door open — and
+  "releasing" one (`clearCars`, the distance cull, the toggle-off path, shutdown) used to just FORGET
+  it, so all of that stuck around forever after the mod was disabled (the game could no longer take the
+  car back, and it was never repaired). **Fix — a `releaseAdopted(v, openDoor)` helper** reverts it
+  everywhere a car is handed back: `SET_VEHICLE_DOOR_SHUT` (the flung door), `SET_VEHICLE_FIXED` (the
+  dress damage), the engine / petrol-tank fires re-enabled, and `SET_ENTITY_AS_MISSION_ENTITY(v, FALSE,
+  FALSE)` (no delete — the game simply owns it again, left where it stands). The engine is left off (a
+  parked car's engine is off). All four release sites (clear / cull / toggle-off / shutdown) call it.
+  Version **0.3.12**; both builds rebuilt clean first try, `dumpbin /exports` clean (3 names), both
+  binaries carry `0.3.12` and the new reset strings; only `DeadCity.asi` shipped to the game folders
+  (`G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\`), the standalone stays a release artifact
+  in `output\`. **Not fixed this round (owner deferred):** the spawn throughput — the async pipeline IS
+  active but the game's own create system still stalls under load (creates go "late", the drown gate
+  stops issuing, traffic reads 14→8 alive of 150); that is game-side, not a Dead City bug.
 
 ---
 

@@ -1,5 +1,5 @@
 ================================================================================
- DEAD CITY 0.3.11 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
+ DEAD CITY 0.3.12 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
 ================================================================================
 
  VERSIONING: the mod is pre-1.0. The version markers in the source and the older
@@ -35,6 +35,31 @@ EVER RESPOND: the parked police cars are loot only, the wanted level is
 kept at zero and random cops never spawn while the addon is on.
 
 
+--------------------------------------------------------------------------------
+ WHAT IS NEW IN 0.3.12 (2026-12-20) - the fresh reset + the exact hand-back
+--------------------------------------------------------------------------------
+  * ENABLE -> DISABLE -> ENABLE NOW REALLY RESETS. The ask: "SHOULD RESET
+    EVERYTHING NOTHING REMEMBERED NOTHING SPAWNED LIKE A FRESH ENABLE". Before,
+    a disable that landed while a spawn job was in flight QUEUED its clear, and
+    the re-enable then CANCELLED that queue - so the last session's dead, cars
+    and memories survived, the counts read as met and no fresh fill ran. Now a
+    re-enable with anything still around finishes a full reset FIRST: every
+    spawn and memory is cleared, any create still in flight is reaped (deleted,
+    not adopted), the reset also waits for the async create queue to drain (with
+    a 30 s safety valve), and only then does the enable fill repopulate the
+    neighbourhood from scratch. The spawn manager and the waves stay gated until
+    the city is genuinely empty, so nothing spawns into a half-cleared world.
+  * DISABLING NOW RESTORES THE ORIGINAL GAME STATE EXACTLY. "Keep Original
+    Parked Cars" ADOPTS the game's own parked cars (mission entity, engine off,
+    fires off, dressed, a door flung open); "releasing" one used to just FORGET
+    it, so all of that stuck around forever after the mod was disabled. Now every
+    place a car is handed back (clear, distance cull, toggle-off, shutdown)
+    reverts it: door shut, body repaired, the game's fires back on, and the
+    mission-entity flag cleared - the game simply owns it again, left where it
+    stands.
+  * The log says "Dead City: re-enabled with the last session still around -
+    finishing a full reset before the prefill" and "Dead City: fresh reset
+    complete - prefill starting" when a reset runs.
 --------------------------------------------------------------------------------
  WHAT IS NEW IN 0.3.11 (2026-12-20) - the dynamic-spawn fix + the driving bias
 --------------------------------------------------------------------------------
@@ -250,7 +275,7 @@ WORLD
   Cars .............. With this ON (the default) the parked-vehicle population
                         is left to the game and Dead City ADOPTS the empty
                         parked cars around you: they are made part of the dead
-                        city (the game cannot take them back), get the Car State
+                        city (the game cannot take them back while Dead City is on; when it is released they are handed back - door shut, body repaired - left where they stand), get the Car State
                         dress and an occasional open door, and count toward your
                         Parked Car Count. They cost NO spawn task and no
                         streaming — which is exactly the resource the game runs

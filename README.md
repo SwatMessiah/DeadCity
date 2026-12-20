@@ -9,7 +9,7 @@ horde that hears your running, your engine and your gunshots. The cars and the d
 > An early mod on a young modding scene. It works — but **expect bugs**: crashes, missing models,
 > odd spawns. Test it, report what breaks, enjoy the apocalypse.
 >
-> **Version 0.3.11** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
+> **Version 0.3.12** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
 > **Vodka (0.7.7 → 0.8.1)** and **Larp**. Prebuilt binaries: the **Releases** page of this repo.
 > *(Numbering: the mod is pre-1.0. The version markers in the source comments and the older
 > changelog entries keep the old `3.x` numbers of the same work — v3.8 = 0.3.8, v3.9 = 0.3.9.)*
@@ -37,7 +37,8 @@ only one or the city runs twice (double spawns, two menus).
 flip it on every session. Your other settings persist (`mods\Kerosene\addons\local.deadcity\` or
 `DeadCity.ini` beside the standalone `.asi`). **Reset Dead City Settings** factory-resets Dead City
 only; **Clear My Spawns** removes everything the mod made (a spawn still in flight lands first, and
-the game's own adopted parked cars are left where they are — they were never the mod's).
+the game's own adopted parked cars are handed back to the game — door shut, body repaired, left
+where they are).
 
 ## What it does
 
@@ -46,6 +47,12 @@ the game's own adopted parked cars are left where they are — they were never t
   **only the traffic goes**: the game's own parked cars stay (and are adopted into the dead city —
   dressed, doors open, counted toward your Parked Car Count), which costs no spawns and no streaming.
   Switch **Keep Original Parked Cars** off and the mod zeroes the parked fleet and supplies its own.
+- **Disabling hands the world back exactly; re-enabling starts genuinely fresh.** Switching the mod off
+  returns the game to its original state — its own adopted parked cars go back to the game (door shut,
+  body repaired, the mod's flags cleared, left where they stand) and everything the mod spawned or
+  remembered is cleared. Switching it back on is a clean slate: nothing remembered, nothing spawned, and
+  the enable fill repopulates the neighbourhood from scratch (0.3.12 — before this, a quick off → on could
+  leave the last session's dead and cars in place).
 - **Enable fills the block you are standing in — fast.** The mod asks the game for many cars, roadblocks
   and zombies **at once** (its own async spawn pipeline keeps up to a dozen creates in flight instead of
   building one every few seconds), so the neighbourhood is populated within seconds. Every spawn band

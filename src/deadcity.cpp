@@ -13,6 +13,23 @@
 // switching Parked Cars, Abandoned Traffic, Police Roadblocks, Wandering Zombies or Dynamic Waves
 // on turns Empty Streets on automatically, so no live drivers or pedestrians share the streets.
 //
+// v0.3.12: the fresh reset + the adopted-car hand-back (owner, 0.3.11 session: enable -> disable ->
+// enable "SHOULD RESET EVERYTHING NOTHING REMEMBERED NOTHING SPAWNED LIKE A FRESH ENABLE", and
+// "WHEN I DISABLE IT ... RESTORE THE ORIGINAL GAME STATE EXACTLY AS BEFORE ENABLING"). Two fixes.
+// (1) THE RESET: a disable that landed while a spawn job was in flight QUEUED its clear (handBack ->
+// wantClear) instead of running it, and applyAll() then CANCELLED that queue (g_clearWant = 0) — so
+// the previous session's spawns AND its memories survived the re-enable, the counts read as met and no
+// fresh prefill ran. Now a re-enable with anything still around queues the FULL clear and sets
+// g_resetPending: the tick applies it the moment the worker is quiet, the collector reaps any create
+// that lands meanwhile (it deletes instead of adopting), the reset also waits for the async create
+// queue to drain (kResetMax safety valve), and the prefill + managerPass stay gated until every spawn,
+// memory and in-flight create is gone — a genuinely fresh enable. (2) THE HAND-BACK: "Keep Original
+// Parked Cars" ADOPTS the game's own parked cars (mission entity, engine off, fires off, dressed, a
+// door flung open); "releasing" one used to just FORGET it, so all of that stuck around forever after
+// the mod was disabled. releaseAdopted() now reverts it everywhere a car is released (clear, distance
+// cull, toggle-off, shutdown): door shut, body repaired, the game's fires back on, and the
+// mission-entity flag cleared (delete = FALSE) so the game simply owns it again.
+//
 // v0.3.11: the dynamic-spawn fix + the driving-direction bias (owner, 0.3.10 session: "traffic spawns
 // now -> but little SLOW and to close to the player ... BUT ONLY AT THE BEGINNING -> when i continue
 // driving further away .. nothing spawns again???"). The 0.3.10 log proved the async create pipeline
@@ -249,7 +266,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.11";
+const char kDeadCityVersion[] = "0.3.12";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -567,6 +584,22 @@ const int kClearAll = kClearCars | kClearTraf | kClearBlocks | kClearZoms;
 int g_clearWant = 0;
 void wantClear(int bits) { g_clearWant |= bits; }
 void clearWantPass();  // defined with the clear functions; runs first thing in the tick
+// v0.3.12 — the fresh-reset gate. enable -> disable -> enable must be a FULL reset (owner: "SHOULD
+// RESET EVERYTHING NOTHING REMEMBERED NOTHING SPAWNED LIKE A FRESH ENABLE"). A disable that landed
+// while a spawn job was in flight QUEUED its clear (handBack -> wantClear) instead of running it; the
+// old applyAll() CANCELLED that queue (g_clearWant = 0), so the previous session's spawns AND its
+// memories survived the re-enable, the counts read as met and no fresh prefill ran. Now a re-enable
+// with anything still around sets this flag: the tick finishes the queued clear first, reaps any
+// in-flight create that lands (the collector deletes instead of adopting while it is set), and only
+// then starts the prefill. managerPass is gated on it, so nothing spawns into a half-cleared city.
+// The reset also waits for the async create queue (g_pending) to drain — creates issued by the last
+// session are reaped (deleted, not adopted) as they land while g_resetPending is set — so a quick
+// enable -> disable -> enable never lets the previous prefill's in-flight cars pop into the fresh
+// city. kResetMax is the safety valve: a create that never lands (the create system drowning) must
+// not block the reset forever, so after kResetMax the reset completes on the spawns alone.
+bool g_resetPending = false;
+double g_resetAt = 0;
+const double kResetMax = 30.0;
 
 // Plain traffic-looking cars. Names are taken from Kerosene's data\vehicles.txt (the game's own
 // validated model lists): Coupes & Sedans, SUVs & Pickups, Muscle, Vans & Buses. Police-only bases
@@ -1497,7 +1530,7 @@ void sweepAmbient() {
             // ViceHook tasks behind the low-poly ghosts). Adopted cars are not remembered by Vehicle
             // Memory (their model key is unknown — rememberCar needs it); with the parked density left
             // to the game there is always another parked car where that one was.
-            if (g_keepParked && g_carsOn && adopted < kAdoptPerSweep &&
+            if (g_keepParked && g_carsOn && !g_resetPending && adopted < kAdoptPerSweep &&  // v0.3.12: no adoption mid-reset (it would re-fill g_cars and stall spawnsEmpty)
                 (int)g_cars.size() < g_carCount && dist(coords(v), pc) <= (float)g_carRadius) {
                 ++adopted;
                 keepCar(v);
@@ -1822,6 +1855,23 @@ int openRandomDoor(Vehicle& v) {
     const int d = kDoorPool[rndInt(0, 9)];
     VEHICLE::SET_VEHICLE_DOOR_OPEN(v, d, FALSE, TRUE);
     return d;
+}
+// v0.3.12 — hand an ADOPTED parked car (v3.8) back to the game the way we found it. keepCar made it a
+// mission entity, switched its fires off; dressCar may have battered it; openRandomDoor may have flung
+// one door open. "Releasing" an adopted car used to just FORGET it, so every one of those stuck around
+// forever — the game's own parked cars stayed engine-off, door-open, damaged and un-cleanup-able after
+// Dead City was disabled (owner: the original state must come back exactly). This reverts the visible
+// changes and returns ownership: door shut, body repaired (a parked car is pristine again), the game's
+// own fires re-enabled, and the mission-entity flag cleared with delete=FALSE so the game simply owns
+// it again (its normal distance-based cleanup takes it back when the player is far away). The engine is
+// left off — a parked car's engine is off, so keepCar's FALSE was already a no-op on it.
+void releaseAdopted(const Vehicle& v, int openDoor) {
+    if (!exists(v)) return;
+    if (openDoor >= 0 && openDoor <= 5) VEHICLE::SET_VEHICLE_DOOR_SHUT(v, openDoor, FALSE);
+    VEHICLE::SET_VEHICLE_FIXED(v);  // undo the dress damage + any burst tyre
+    VEHICLE::SET_DISABLE_VEHICLE_ENGINE_FIRES(v, FALSE);
+    VEHICLE::SET_DISABLE_VEHICLE_PETROL_TANK_FIRES(v, FALSE);
+    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, FALSE, FALSE);  // the game owns it again; do NOT delete
 }
 Model* pickFrom(Model* table, size_t count, Model** ok, int cap) {
     int n = 0;
@@ -2531,7 +2581,7 @@ void collectCreates() {
         ent.a = q[5];
         ent.b = q[6];
         g_pending.erase(g_pending.begin() + (long)i);
-        if (!g_masterOn) {  // landed after the city was handed back: it goes with it
+        if (!g_masterOn || g_resetPending) {  // landed after the city was handed back, or mid-reset: it goes with it
             if (ent.valid()) deleteEntity(ent);
             continue;
         }
@@ -3511,7 +3561,7 @@ void shotCheck() {
         }
         if (alerted) queueMsg(KEROSENE_LOG_INFO, "gunshot: %d zombies running towards the noise", alerted);
     }
-    if (g_wavesOn) maybeWave(pc);  // the shot is the noise that calls the wave
+    if (g_wavesOn && !g_resetPending) maybeWave(pc);  // the shot is the noise that calls the wave (v0.3.12: no waves mid-reset)
 }
 
 // Per-frame death detection (v2.5 fix, owner 2026-12-18: "inconsistent ragdolls"). keepZom blocks
@@ -4274,7 +4324,8 @@ void managerPass() {
                 // An ADOPTED car (v3.8, the game's own parked car) is only FORGOTTEN, never deleted:
                 // it belongs to the game, which streams and cleans it up on its own. Remembering it
                 // is impossible anyway (no model key).
-                if (!k.adopted) {
+                if (k.adopted) releaseAdopted(k.v, k.openDoor);  // v0.3.12: the game's car, handed back as we found it
+                else {
                     if (g_vehMemory) rememberCar(k.v, k.m, 0, k.fixed, k.burstTyre, k.openDoor);
                     deleteEntity(k.v);
                 }
@@ -4457,8 +4508,10 @@ void managerPass() {
 // ---------------------------------------------------------------- clearing
 int clearCars() {
     int n = 0;
-    for (Car& c : g_cars)
-        if (!c.adopted && deleteEntity(c.v)) ++n;  // v3.8: adopted = the game's own parked car → released, not deleted
+    for (Car& c : g_cars) {
+        if (c.adopted) releaseAdopted(c.v, c.openDoor);  // v0.3.12: hand the game's car back as we found it
+        else if (deleteEntity(c.v)) ++n;
+    }
     g_cars.clear();
     g_carsAlive = 0;
     discardVrecs(0);  // the memories go with the spawns (v2.5)
@@ -4517,6 +4570,12 @@ void clearWantPass() {
     if (want & kClearZomRecs) { g_recs.clear(); spotInvalidate(); }
     if (want & kClearVehRecs) { g_vrecs.clear(); spotInvalidate(); }
 }
+// v0.3.12: true when no Dead City spawn AND no memory of one is left — the state a fresh enable
+// starts from. The deferred-reset completion (the tick) waits for this before prefilling.
+bool spawnsEmpty() {
+    return g_cars.empty() && g_traf.empty() && g_blocks.empty() && g_zoms.empty()
+        && g_recs.empty() && g_vrecs.empty();
+}
 
 // ---------------------------------------------------------------- menu callbacks
 // The effect toggles below always track their state (the g_* flags), even while the master switch
@@ -4532,6 +4591,7 @@ void setItemsVisible(bool on) {
 // police. The feature flags and toggles are NOT touched — the master switch pauses Dead City, it
 // does not forget the settings; flipping it back on runs applyAll() from the flags.
 void handBack() {
+    g_resetPending = false;  // v0.3.12: disabling cancels any pending fresh-reset (the clear below covers it)
     releaseWorld();
     nightOff();
     fogRelease();
@@ -4578,14 +4638,35 @@ void handBack() {
 // passes all follow from the flags in the tick itself.
 void applyAll() {
     g_restoreUntil = 0;  // the addon is back on: cancel any pending world-release re-assertion
-    g_clearWant = 0;     // v3.8: a clear queued by a just-finished disable must not wipe the re-enable
+    // v0.3.12 — the fresh reset (owner: enable -> disable -> enable "SHOULD RESET EVERYTHING NOTHING
+    // REMEMBERED NOTHING SPAWNED LIKE A FRESH ENABLE"). A disable that landed while a spawn job was in
+    // flight QUEUED its clear (handBack -> wantClear) instead of running it; the old code threw that
+    // queue away (g_clearWant = 0), so the previous session's spawns AND its memories survived the
+    // re-enable — the counts read as met, no fresh prefill ran, and the old dead/cars were still out
+    // there. Now: if anything from the last session is still around (a spawn, a memory, or a queued
+    // clear), queue the FULL clear and set g_resetPending. The tick applies the clear the moment the
+    // worker is quiet, the collector reaps any create that lands meanwhile (it deletes instead of
+    // adopting while g_resetPending is set), and the prefill starts only once every spawn and memory
+    // is gone. managerPass is gated on g_resetPending, so nothing spawns into a half-cleared city.
+    const bool dirty = !g_cars.empty() || !g_traf.empty() || !g_blocks.empty() || !g_zoms.empty()
+                    || !g_recs.empty() || !g_vrecs.empty() || g_clearWant != 0;
+    if (dirty) {
+        wantClear(kClearAll);  // clearZoms (in the mask) clears both memory stores with it
+        g_resetPending = true;
+        g_resetAt = g_tNow;
+        dcLog(KEROSENE_LOG_INFO, "Dead City: re-enabled with the last session still around - finishing a full reset before the prefill");
+    } else {
+        g_clearWant = 0;
+        g_resetPending = false;
+    }
     // v3.8 (owner, 2026-12-19: "when i enable it it should PREFILL the area around the player with
     // cars/zombies roadblock etc"): the first stretch of spawns after Enable works close in — cars
     // and traffic from 25 m out to the configured radius, roadblocks 40..140 m, the dead across the
     // whole 30..250 m neighbourhood. managerPass ends the phase when the counts are met or after
     // kPrefillSec; the steady no-pop-in bands (150..200 / 230..270 m) then apply again, so driving
-    // never catches a car appearing in front of the camera.
-    prefillStart();
+    // never catches a car appearing in front of the camera. v0.3.12: the prefill waits for a deferred
+    // reset to finish (the tick calls prefillStart when the reset completes).
+    if (!g_resetPending) prefillStart();
     if (g_emptyStreets) {
         g_nextSweep = g_tNow + 1.0;
         sweepAmbient();  // one clear now, then the tick's 2 s sweep keeps it that way
@@ -4659,7 +4740,7 @@ void onKeepParked(void*, int32_t v) {
         // and our own spawner supplies what comes next.
         int dropped = 0;
         for (size_t i = 0; i < g_cars.size();) {
-            if (g_cars[i].adopted) { g_cars.erase(g_cars.begin() + i); ++dropped; }
+            if (g_cars[i].adopted) { releaseAdopted(g_cars[i].v, g_cars[i].openDoor); g_cars.erase(g_cars.begin() + i); ++dropped; }
             else ++i;
         }
         if (dropped) spotInvalidate();  // their spots are the game's business again
@@ -4949,6 +5030,15 @@ void deadCityTick(double dt) {
     collectCreates();
     decayBlacklist();
     if (!g_masterOn) { restorePass(); return; }  // paused: keep re-asserting the world release for a few seconds, then do nothing
+    // v0.3.12: finish a deferred fresh-reset (the re-enable landed while the last session's clear was
+    // still queued behind a spawn job). clearWantPass above applied the clear the moment the worker went
+    // quiet and collectCreates reaped the creates that landed meanwhile; once every spawn and memory is
+    // gone, start the prefill the re-enable was waiting for. managerPass stays gated until then.
+    if (g_resetPending && spawnsEmpty() && (g_pending.empty() || g_tNow - g_resetAt > kResetMax)) {
+        g_resetPending = false;
+        prefillStart();
+        queueMsg(KEROSENE_LOG_INFO, "Dead City: fresh reset complete — prefill starting");
+    }
     policeHold();             // no police response while Dead City is on
     if (g_emptyStreets) {
         holdWorld();
@@ -4968,7 +5058,7 @@ void deadCityTick(double dt) {
         static double nextPass = 0;
         if (g_tNow >= nextPass) { nextPass = g_tNow + 0.5; enginePass(); runPass(); hornPass(); zomPass(); }
     }
-    managerPass();
+    if (!g_resetPending) managerPass();  // v0.3.12: no spawning (or recall/waves) into a half-cleared city mid-reset
 }
 
 }  // namespace
@@ -4998,6 +5088,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     // switch starts OFF (a saved value arrives through its callback on the next tick); every
     // setting goes back to its factory default, so flipping Enable runs the full dead city.
     g_masterOn = false;
+    g_resetPending = false;  // v0.3.12: a re-init starts with no pending reset
     resetDefaults();
     g_carJobPending = g_trafficJobPending = g_blockJobPending = g_zomJobPending = g_waveJobPending = false;
     g_recallJobPending = false;
@@ -5273,6 +5364,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
 // Switched off or Kerosene unloading: leave the game as it was (natives only — no api calls here).
 KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
     g_masterOn = false;  // v3.1: any job still in flight sees the addon as paused and stops spawning
+    g_resetPending = false;  // v0.3.12: no pending reset survives shutdown
     releaseWorld();
     nightOff();
     fogRelease();
@@ -5282,8 +5374,10 @@ KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
     // tick to run them. So a job in flight means the spawns are simply LEFT (the game drops them with the
     // addon; nothing of ours keeps touching them). Adopted cars are the game's own and never deleted.
     if (!jobBusy()) {
-        for (Car& c : g_cars)
-            if (!c.adopted) deleteEntity(c.v);
+        for (Car& c : g_cars) {
+            if (c.adopted) releaseAdopted(c.v, c.openDoor);  // v0.3.12: hand the game's cars back as we found it
+            else deleteEntity(c.v);
+        }
         for (Traf& t : g_traf) deleteEntity(t.v);
         for (Block& b : g_blocks) {
             if (exists(b.car)) deleteEntity(b.car);
