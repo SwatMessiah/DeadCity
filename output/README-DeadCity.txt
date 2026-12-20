@@ -1,5 +1,5 @@
 ================================================================================
- DEAD CITY 0.3.12 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
+ DEAD CITY 0.3.13 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
 ================================================================================
 
  VERSIONING: the mod is pre-1.0. The version markers in the source and the older
@@ -27,7 +27,7 @@ The master switch starts OFF each session: flip it on and the full dead
 city runs, exactly what the feature switches say. Switch it off and
 everything the addon does is undone — the game is back to normal — while
 the feature switches keep their state, so switching back on restores
-exactly what you had. (v2.6: when you switch off, the world release is re-asserted for 20 s (v3.0: was a few seconds - after a long hold the game re-populates slowly; if the streets stay quiet, drive a little or LOAD YOUR LAST SAVE (v3.6: the reliable, instant way to bring the living city back — the game reseeds on its own schedule, which can be slow after a long enabled session); v3.1: the switch-off clear is now complete - a spawn job still running when you switch off no longer leaves a stray car or zombie standing, and anything that slipped through is cleared within the restore window; v3.2: a roadblock that faulted mid-build no longer orphans its car and props, and the disable notice tells you the city reseeds on its own schedule) — the per-area vehicle-generator disable gets its inverse and the release is repeated — so the normal traffic and pedestrians really come back.) Two promises come with it: the streets your spawns
+exactly what you had. (v2.6: when you switch off, the world release is re-asserted for 20 s (v3.0: was a few seconds - after a long hold the game re-populates slowly; if the streets stay quiet, drive a little or LOAD YOUR LAST SAVE (v3.6: the reliable, instant way to bring the living city back — the game reseeds on its own schedule, which can be slow after a long enabled session); v3.1: the switch-off clear is now complete - a spawn job still running when you switch off no longer leaves a stray car or zombie standing, and anything that slipped through is cleared within the restore window; v3.2: a roadblock that faulted mid-build no longer orphans its car and props, and the disable notice tells you the city reseeds on its own schedule) — the per-area vehicle-generator disable gets its inverse and the release is repeated — so the normal traffic and pedestrians really come back. v0.3.13: the release is NOT re-fired every second anymore - that per-second burst raced save-load teardowns (the load-save crash fix); the one-shot release on the disable frame already ran, so loading your last save is the reliable way back.) Two promises come with it: the streets your spawns
 stand in are EMPTY (switching Parked Cars, Abandoned Traffic, Police
 Roadblocks, Wandering Zombies or Dynamic Waves on turns Empty Streets on
 automatically — no live drivers or pedestrians share them), and NO POLICE
@@ -35,6 +35,39 @@ EVER RESPOND: the parked police cars are loot only, the wanted level is
 kept at zero and random cops never spawn while the addon is on.
 
 
+--------------------------------------------------------------------------------
+ WHAT IS NEW IN 0.3.13 (2026-12-20) - the load-safe disable + the spawn throttle
+--------------------------------------------------------------------------------
+  * DISABLED MEANS FULLY INERT - THE LOAD-SAVE CRASH FIX. The ask: "LOADING A
+    SAVE GAME AFTER ENABLE/DISABLE THE DEADCITY MOD IT CRASHES ... WITHOUT IT
+    WORKS", and the A/B test: DeadCity loaded but DISABLED still crashed on load;
+    remove DeadCity.asi and loads work. Root cause (ViceHook-crash.txt): a
+    disabled mod still ran its always-on tick, and above all the 20 s restore
+    window re-fired the WORLD-RELEASE burst (SET_ALL_VEHICLE_GENERATORS_ACTIVE,
+    ENABLE_AMBIENT_ROAD_POPULATION, SET_RANDOM_TRAINS/BOATS) every second - right
+    as a save load was tearing the world down (0x80000003 in game script code).
+    Two fixes: (a) a disabled-and-idle Dead City now calls ZERO game natives -
+    no creates in flight, restore window expired, nothing queued = the tick
+    returns immediately; (b) the restore window no longer re-fires the world
+    release (the one-shot release on the disable frame already ran; re-firing it
+    every second only raced the load). Loading a save with the mod off is now
+    inert. The load/transition gate (0.3.10) still guards an enabled mod.
+  * SPAWNS KEEP FLOWING WHILE DRIVING - THE DROWN GATE IS A THROTTLE. The ask:
+    "when i drive like 2 kilometers away nothing spawns again". Root cause: a
+    burst of creates all stalled at once the moment you started driving (the
+    game's create system competes with road streaming), every one went late, and
+    the old HARD stop (>= 8 late = issue NOTHING) silenced the whole pipeline for
+    75 s - repeat. Now a late list only throttles issuance down to a trickle (3
+    creates in flight) so the game keeps being fed a few at a time and recovers
+    the moment you ease off; only a truly deep late list (24) stops issuing.
+  * ZOMBIES SPAWN CLOSER AND ARE ACTUALLY VISIBLE. The ask: "it says 40 but i
+    cant see them ... it should SPAWN 100M AWAY". The steady zombie ring moved in
+    from 230-270 m to 100-150 m (discovery + regrowth knots too) - out at 250 m
+    the ped models never streamed while driving (they counted but stayed
+    invisible) and the creates stalled; 100-150 m is far enough that nothing pops
+    in at your feet (the forward ring bias keeps them ahead) yet close enough to
+    load and be seen. The traffic inner edge moved in from 150 m to 120 m for the
+    same reason (models stream better up close).
 --------------------------------------------------------------------------------
  WHAT IS NEW IN 0.3.12 (2026-12-20) - the fresh reset + the exact hand-back
 --------------------------------------------------------------------------------
@@ -332,7 +365,7 @@ PARKED CARS
 ABANDONED TRAFFIC
   Abandoned Traffic ... Cars left on the streets where the traffic stopped
                         (default 150) — the city abandoned mid-rush. Each
-                        spawns still on a real road (150-200 metres out, the
+                        spawns still on a real road (120-200 metres out, the
                         no-pop-in band) and stands in the lane to the RIGHT of
                         its own direction of travel (v3.3 - the right side of a
                         road all faces one way, the left the other, like real
@@ -422,7 +455,7 @@ ZOMBIES
                         1-7 of the dead, fanned out a few metres — dead
                         congregate where they fell. They arrive PACED, never
                         as a flood. The living count is ALWAYS topped up (v3.5): paced crowds (one batch
-                        every half second, from 230-270 m out) keep arriving
+                        every half second, from 100-150 m out) keep arriving
                         around you whether Zombie Memory is on or off, and with
                         memory on some of those slots are held for the specific
                         dead returning where they fell (below). Spawned by weight: 40%
@@ -479,8 +512,8 @@ ZOMBIES
                         pre-aged, so they do not wait out of sight — plus two
                         far knots (70-140 m) of 3-8 that wait like any other
                         memory. Clear a corner and it STAYS cleared: move 150
-                        m+ and fresh knots (up to two, of 3-10 each - v3.0) form on the ~250 m circle
-                        (230-270 m AHEAD), out of sight — you have to travel
+                        m+ and fresh knots (up to two, of 3-10 each - v3.0) form on the ~100-150 m ring
+                        (100-150 m AHEAD), out of sight — you have to travel
                         to find new dead. Up to 300
                         places are remembered; past that the farthest memory
                         is forgotten. Memories last the session — a restart
@@ -489,8 +522,8 @@ ZOMBIES
                         (the living count is still topped up either way).
   Zombie Regrowth .... (v2.4, default OFF) A cleared area slowly gets new
                         dead: while nothing is known within 280 m of you, 1-3
-                        fresh zombies form out of sight on the ~250 m circle
-                        (230-270 m) every 2 minutes. With
+                        fresh zombies form out of sight on the ~100-150 m ring
+                        (100-150 m) every 2 minutes. With
                         it off the city stays depleted wherever you cleared it
                         until you move on (Zombie Memory) or shoot (Dynamic
                         Waves).
@@ -528,7 +561,7 @@ ZOMBIES
                         noise, then go back to wandering once they arrive or
                         the excitement dies down.
   Noise Radius ........ How far a gunshot - and the horn - carries (default
-                         250 m, the same range the zombies spawn at).
+                         250 m, the longest reach of the three noise radii).
   Engine Noise ........ Driving is noise (default ON): zombies within the
                         Engine Radius of your MOVING vehicle stop wandering
                         and run towards it, and keep chasing while you drive —
@@ -652,9 +685,9 @@ STATUS
   works close (parked cars and traffic from 25 m out, roadblocks from 40 m, the dead
   across 30..250 m), so the neighbourhood is a dead city right away. Once the counts
   are met the no-pop-in bands apply: fresh cars, traffic and
-  roadblocks come 150-200 m out on real roads, never at your feet and never in the
-  water; the living zombie count is topped up on the ~250 m circle (230-270 m,
-  v3.5); and the memories you left behind return exactly where they fell. Move a
+  roadblocks come 120-200 m out on real roads, never at your feet and never in the
+  water; the living zombie count is topped up on the ~100-150 m ring (0.3.13; was
+  230-270 m, so the models actually stream and the dead are visible); and the memories you left behind return exactly where they fell. Move a
   little and watch the counts under Status.
 * Cars in extreme LOW POLY that disappear when you hit them (v3.7 and earlier):
   those are ViceHook spawn tasks that timed out at 300 frames and completed
@@ -778,8 +811,8 @@ STATUS
   angle) and takes its height from the real ground at the car. If one still
   rests on a barrier, note it and report it.
 * Abandoned traffic too close or too far: the Traffic Range setting
-  (v2.9) controls how far it extends (Tight 150-180 / Normal 150-200 /
-  Wide 150-260 m). The inner edge is always 150 m - traffic never
+  (v2.9) controls how far it extends (Tight 120-180 / Normal 120-200 /
+  Wide 120-260 m). The inner edge is always 120 m (0.3.13; was 150) - traffic never
   forms at your feet. Set it to taste.
 * "spawnVehicle refused <model>" / "spawnPed refused <model>" / "spawnObject
   refused <model>" lines in the log mean the game does not have that model on

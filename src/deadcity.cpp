@@ -266,7 +266,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.12";
+const char kDeadCityVersion[] = "0.3.13";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -931,10 +931,11 @@ const float kRecSleepR = 330.f;    // metres: past this a zombie's ped sleeps in
 const float kRecWakeR = 280.f;     // metres: within this a record is re-enabled (paced, out of sight)
                                    // (v3.3: was 200 — a knot formed at 230-270 must wake immediately)
 // Discovery: the city is not refilled at your feet — move kDiscoverMove metres with nothing
-// known (ped or record) within kDiscoverR and fresh knots form ahead on the ~250 m circle
-// (230..270 m, owner 2026-12-19; was 120..180 on the ~150 m circle, v3.0). The enable fill (four
-// close knots, 20..70 m, pre-aged) is the exception: it fills the area around the player the moment
-// the switch is flipped.
+// known (ped or record) within kDiscoverR and fresh knots form ahead on the ~100-150 m ring
+// (owner 2026-12-20: "it should SPAWN 100M AWAY"; was the 230..270 m circle, v3.3 — out there the
+// ped models never streamed while driving and the dead counted but stayed invisible). The enable
+// fill (four close knots, 20..70 m, pre-aged) is the exception: it fills the area around the player
+// the moment the switch is flipped.
 // v3.0 (owner, 2026-12-18: "when i drive away there is almost nothing that spawn — mostly only
 // in the area where i enable the addon"): 250 -> 150 m, and discovery now forms up to TWO knots
 // (memoryPass). The old gate made a new knot a rare event — one small knot per 250 m — so the
@@ -1402,7 +1403,14 @@ void restorePass() {
     if (g_tNow >= g_restoreUntil) return;
     if (g_tNow < g_nextRestore) return;
     g_nextRestore = g_tNow + 1.0;
-    releaseWorld();
+    // v0.3.13 — releaseWorld() is NOT re-asserted here anymore. The owner's crash record
+    // (ViceHook-crash.txt, 2026-12-20) caught this exact burst — SET_ALL_VEHICLE_GENERATORS_ACTIVE
+    // (_IN_AREA), ENABLE_AMBIENT_ROAD_POPULATION, SET_RANDOM_TRAINS/BOATS — firing every second inside
+    // the 20 s window right as a save load tore the world down (0x80000003). The one-shot release in
+    // handBack() already ran on the disable frame; re-firing it every second only raced the load. What
+    // stays: policeGive (the player's wanted system back — player-scoped, safe) and the straggler net
+    // below. Traffic re-populates from the one-shot release + the game's own reseeding, and loading a
+    // save restores the world outright (the recommended way back — see the README).
     policeGive();
     // v3.1: the straggler net (owner, 2026-12-19: "when i disable the DeadCity mod the zombies are
     // still around etc"). handBack() clears every spawn — but a spawn job that was ALREADY running
@@ -2021,6 +2029,11 @@ const int kCreateMax = 12;       // in-flight creates: the game's create system 
                                  // load): ~24 tasks stalled at once, went late, and pinned the whole
                                  // pipeline. Half the concurrency stalls far less and still fills fast
                                  // (warm models complete in a few frames; the game builds in parallel).
+const int kTrickleMax = 3;       // v0.3.13: while the create system is drowning (g_lateNow >= kLateBackoff)
+                                 // issuance drops to this many in flight instead of STOPPING dead. The old
+                                 // hard stop silenced the whole pipeline for kLateMax (the owner's "when i
+                                 // drive further away nothing spawns"); a trickle keeps feeding the game a
+                                 // few creates at a time so it recovers the moment the player eases off.
 const double kLateSec = 20.0;    // a task still running past this is on the late list (logged)
 const double kLateMax = 75.0;    // a late task older than this is given up on (its handle stays pinned).
                                  // v0.3.11: 600 -> 75 — THE jam fix. The owner's log: ~38 stalled creates
@@ -2029,8 +2042,9 @@ const double kLateMax = 75.0;    // a late task older than this is given up on (
                                  // and EVERY spawn kind died for the rest of the session ("nothing spawns
                                  // when i drive away"). 75 s drains a stall ~8x faster so the pipeline
                                  // self-heals; the pinned-handle leak stays bounded by the drown gate.
-const int kLateBackoff = 8;      // this many late tasks = the game is drowning: back the mod off AND
-                                 // (v0.3.11) stop issuing into it entirely (the drown gate in createCapFull)
+const int kLateBackoff = 8;      // this many late tasks = the game is drowning: (v0.3.11) back the mod off;
+                                 // (v0.3.13) the drown gate in createCapFull throttles issuance to kTrickleMax
+                                 // here, and only stops entirely at kLateBackoff*3 (a deep-drown list)
 const double kRefuseWindow = 5.0;  // a refusal only counts against its model when something else
                                    // was landing in the same window (see noteFail)
 const double kDecaySec = 10.0;      // the blacklist self-heal interval
@@ -2240,13 +2254,19 @@ const int kHardCreateMax = 48;  // v0.3.11: a pure safety bound (was kCreateMax 
                                 // gate (8 late) the total stays near ~20, so this never binds; it only
                                 // catches a pathological accumulate.
 bool createCapFull() {
-    // v0.3.11 — three gates, in order of how much they should bind:
-    // (1) the throughput throttle: at most kCreateMax creates in flight at once;
-    // (2) the DROWN GATE: once kLateBackoff tasks are stalled the game's create system is not serving —
-    //     stop issuing into it (the old code kept issuing, hit the hard cap and died for the session);
+    // v0.3.13 — the DROWN GATE is a THROTTLE, not a hard stop. The owner's 0.3.10/0.3.11 logs: a burst
+    // of creates all stalled at once the moment he started driving (the game's create system competes
+    // with road streaming for the same frames), every one went late past kLateSec, and the old HARD stop
+    // (>= kLateBackoff late = issue NOTHING) silenced the whole pipeline for kLateMax (75 s) — "when i
+    // drive further away nothing spawns again". Now a late list only throttles issuance down to a trickle
+    // (kTrickleMax in flight), so the create system keeps being fed a few at a time and recovers the
+    // moment the player stops; only a truly deep late list (kLateBackoff*3) stops issuing entirely.
+    // (1) the throughput throttle: at most kCreateMax (or kTrickleMax while drowning) creates in flight;
+    // (2) the deep-drown hard stop;
     // (3) the hard total bound, a safety net only.
-    if (activeCreates() >= kCreateMax) return true;
-    if (g_lateNow >= kLateBackoff) return true;
+    const int cap = (g_lateNow >= kLateBackoff) ? kTrickleMax : kCreateMax;
+    if (activeCreates() >= cap) return true;
+    if (g_lateNow >= kLateBackoff * 3) return true;
     return (int)g_pending.size() >= kHardCreateMax;
 }
 // The fails cell of a pending's model, whatever the table (Model and ZModel differ in layout —
@@ -2696,10 +2716,12 @@ void spawnCarBatch(int budget) {
 // The spawn band (owner, 2026-12-18): fresh traffic forms 150..200 m out — never at your feet, so
 // turning the camera never catches a car appearing — and stays well inside the 300 m cull radius.
 // v2.9: the outer edge is the Traffic Range setting (Tight 180 / Normal 200 / Wide 260 m); the
-// inner edge stays 150 m so nothing ever pops in at your feet whatever the range.
+// inner edge stays low enough that nothing pops in at your feet whatever the range (v0.3.13: 120 m).
 // v3.8: during the enable prefill the inner edge drops to 25 m, so the streets around you fill with
 // wrecked cars right away; the moment prefill ends the 150 m no-pop-in edge is back.
-float trafBandLo() { return g_prefill ? 25.f : 150.f; }
+float trafBandLo() { return g_prefill ? 25.f : 120.f; }  // v0.3.13: steady inner edge 150 -> 120 (owner:
+                                                         // "it should SPAWN 100M AWAY") — closer also means
+                                                         // the car models actually stream while driving
 float trafBandHi() { return g_trafficRange == 0 ? 180.f : (g_trafficRange == 2 ? 260.f : 200.f); }
 // v3.3: how far off the road's centreline a traffic car stands — into the lane to the RIGHT of its
 // own direction of travel (right-hand traffic keeps right). The road node is the centreline (the
@@ -3326,13 +3348,13 @@ void spawnZomBatch(int budget) {
         for (int tries = 0; tries < 12 && !placed; ++tries) {
             const float a = ringAngle();  // v0.3.11: biased ahead of the player (see ringAngle)
             // v3.8: the enable prefill spreads the dead over the whole 30..250 m neighbourhood; the
-            // steady ring afterwards stays the 230..270 m circle (out of the player's face, nothing
-            // pops in while driving).
+            // steady ring afterwards is the ~100-150 m ring (owner, 2026-12-20: "it says 40 but i cant
+            // see them ... it should SPAWN 100M AWAY"). v0.3.13: was the 230..270 m circle (v3.3) — out
+            // there the ped models never streamed while driving (the peds counted but stayed invisible)
+            // and the creates stalled; 100..150 m is far enough that nothing pops in at your feet (the
+            // forward ring bias keeps them ahead) yet close enough to actually load and be seen.
             const float d = g_prefill ? rndF(30.f, 250.f)
-                                      : rndF(230.f, 270.f);  // the ~250 m circle (owner, 2026-12-19:
-                                                // "spawn around 250m the player"; was ~150 m, v3.0):
-                                                // out of the player's face, and not one tight bubble —
-                                                // 300 packed into 25..80 m was half of what crashed it
+                                      : rndF(100.f, 150.f);  // the ~100-150 m ring (owner, 2026-12-20)
             const float x = c.x + cosf(a) * d, y = c.y + sinf(a) * d;
             float gz;
             if (groundZ(x, y, c.z + 15.f, &gz) && fabsf(gz - c.z) < 8.f) {
@@ -4211,15 +4233,16 @@ void memoryPass(const Vector3& c) {
         return;
     }
     if (!known && dist(c, g_lastDiscover) > kDiscoverMove) {
-        // Moved on and left the dead behind: fresh knots form ahead on the ~250 m circle (owner,
-        // 2026-12-19: "they should spawn around 250m the player"; was the ~150 m circle, v3.0). The
-        // city is not refilled at your feet — you have to travel to find new dead (the loop).
+        // Moved on and left the dead behind: fresh knots form ahead on the ~100-150 m ring (owner,
+        // 2026-12-20: "it should SPAWN 100M AWAY"; was the ~250 m circle, v3.3 — out there the models
+        // never streamed and the dead stayed invisible). The city is not refilled at your feet — you
+        // have to travel to find new dead (the loop).
         // v3.0: up to TWO knots per discovery (was one 3..12 knot) — the single-knot gate left
         // the streets ahead looking empty (owner: "almost nothing that spawn").
         Vector3 spot{};
         bool any = false;
         for (int k = 0; k < 2; ++k)
-            if (zomSpot(c, 230.f, 270.f, spot)) { makeKnot(rndInt(3, 10), spot); any = true; }
+            if (zomSpot(c, 100.f, 150.f, spot)) { makeKnot(rndInt(3, 10), spot); any = true; }
         if (any) g_lastDiscover = c;
         return;  // discovery, once per move
     }
@@ -4227,7 +4250,7 @@ void memoryPass(const Vector3& c) {
         // Regrowth (toggle, default OFF): a cleared area slowly gets new dead while nothing is
         // known near you — 1..3 per interval, so even a long session never floods.
         Vector3 spot{};
-        if (zomSpot(c, 230.f, 270.f, spot)) {
+        if (zomSpot(c, 100.f, 150.f, spot)) {
             makeKnot(rndInt(1, 3), spot);
             g_lastRegrow = g_tNow;
         }
@@ -4609,16 +4632,16 @@ void handBack() {
     prefillStop();  // v3.8: paused — the next enable starts its own prefill
     g_hasDiscover = false;  // a fresh enable seeds fresh knots (the records went with the clear)
     g_lastRegrow = 0;
-    // Keep re-asserting the world release for a while (restorePass): a one-shot release of the road
-    // population and the vehicle generators does not always bring the ambient traffic back, and after
-    // a long hold the game's population system restarts slowly. v3.0 (owner, 2026-12-18: "as soon i
-    // disable the main checkbox the original traffic pedestrians etc should be restored, a live city
-    // but for me ... no new driving traffic"): 8 -> 20 s, so the release is re-asserted long enough
-    // for the game to re-populate the streets.
+    // A short restore window (restorePass): for the next few seconds it re-checks the police release
+    // and re-asks the straggler clear once a second, so anything that slipped through the hand-back
+    // above is caught. v0.3.13: it no longer re-fires the WORLD release (releaseWorld) every second —
+    // that burst was racing save-load teardowns (the 0x80000003 crash). The one-shot release above
+    // already ran; traffic re-populates from it + the game's own reseeding, and loading a save
+    // restores the world outright (the recommended way back).
     g_restoreUntil = g_tNow + 20.0;
-    g_nextRestore = g_tNow;  // re-assert on the very next tick, then every second
+    g_nextRestore = g_tNow;  // re-check on the very next tick, then every second
     dcLog(KEROSENE_LOG_INFO,
-          "Dead City: world released — traffic/peds return on their own; re-asserting the release for 20 s");
+          "Dead City: world released — traffic/peds return on their own (load your last save for the instant way back); checking police + stragglers for 20 s");
     // v0.3.10 diagnostic: how many async creates are still pinned/in flight at the moment of disable.
     // These are reaped by the collector as they land (deleted, since the city is handed back); if a
     // load happens right after a disable the transition gate in deadCityTick keeps Dead City off the
@@ -5010,6 +5033,19 @@ bool g_loading = false;
 
 void deadCityTick(double dt) {
     g_tNow += dt;
+    // v0.3.13 — the load-save crash fix (owner, 2026-12-20: "LOADING A SAVE GAME AFTER
+    // ENABLE/DISABLE THE DEADCITY MOD IT CRASHES ... WITHOUT IT WORKS", and the A/B test: the plugin
+    // loaded but DISABLED still crashed on load; remove DeadCity.asi and loads work). A disabled and
+    // idle Dead City now calls NO game natives at all. With the master off, no creates in flight, the
+    // restore window expired and no clear queued there is nothing left to do — and the always-on tick
+    // (even just the load probes, and above all the restore window's world-release natives) was firing
+    // into the very world the game was tearing down to load a save (the 0x80000003 assert in game
+    // script code, caught mid-burst in ViceHook-crash.txt). Returning here keeps a paused mod inert.
+    // drainMsgs only reaches the Kerosene/ViceHook log, never the game, so it stays safe.
+    if (!g_masterOn && g_pending.empty() && g_restoreUntil <= g_tNow && g_clearWant == 0) {
+        drainMsgs();
+        return;
+    }
     const bool wasLoading = g_loading;
     g_loading = DLC::GET_IS_LOADING_SCREEN_ACTIVE() || STREAMING::IS_LOAD_SCENE_ACTIVE();
     if (g_loading && !wasLoading)
