@@ -9,7 +9,7 @@ horde that hears your running, your engine and your gunshots. The cars and the d
 > An early mod on a young modding scene. It works — but **expect bugs**: crashes, missing models,
 > odd spawns. Test it, report what breaks, enjoy the apocalypse.
 >
-> **Version 0.3.18** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
+> **Version 0.3.19** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
 > **Vodka (0.7.7 → 0.8.1)** and **Larp**. Prebuilt binaries: the **Releases** page of this repo.
 > *(Numbering: the mod is pre-1.0. The version markers in the source comments and the older
 > changelog entries keep the old `3.x` numbers of the same work — v3.8 = 0.3.8, v3.9 = 0.3.9.)*
@@ -84,6 +84,9 @@ where they are).
   in real lanes, engines off, **about three cars in four with a door, bonnet or trunk hanging
   open**. Nothing is locked: ram one and it rolls, take the wheel of any of them. Driverless police
   **roadblocks**: a cop car angled across the road behind barriers, cones and barrels — never a cop.
+  **0.3.19:** roadblock props are remembered with their **exact rotation**, so a barrier you knocked
+  over comes back the way it fell when you drive back — and every prop now sits **flat on the road**
+  instead of hovering a few centimetres above it.
 - **The dead walk.** Zombies see by line of sight (walls and vehicles block it; moving slowly halves
   how far they notice you) and **hear**: running, your engine, gunshots and the horn draw them to
   the sound. Aim with your weapon and press **Y / triangle** to whistle them to where you stood.

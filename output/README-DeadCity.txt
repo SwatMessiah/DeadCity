@@ -1,5 +1,5 @@
 ================================================================================
- DEAD CITY 0.3.18 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
+ DEAD CITY 0.3.19 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
 ================================================================================
 
  VERSIONING: the mod is pre-1.0. The version markers in the source and the older
@@ -48,6 +48,28 @@ kept at zero and random cops never spawn while the addon is on.
 
  Save a slot BEFORE you enable, and never overwrite it while the mod is on.
 
+
+--------------------------------------------------------------------------------
+ WHAT IS NEW IN 0.3.19 (2026-12-20) - roadblock props remember their rotation + sit flat on the road
+--------------------------------------------------------------------------------
+  Two roadblock fixes from the owner: "store the rotation pos when respawning
+  them after player revisits" and "some float tiny bit above the road ... spawn
+  them directly without offset".
+  * ROADBLOCK PROPS REMEMBER THEIR ROTATION. A roadblock's barriers, cones and
+    barrels are now saved with their EXACT rotation (GET_ENTITY_ROTATION then
+    SET_ENTITY_ROTATION - the same matched pair ViceHook's own menu uses on this
+    build, so the units cancel and the round-trip is exact, with no
+    degrees/radians guess). Knock a barrier over, drive away, come back: it
+    respawns the way you left it. Saved per prop in the vehicle-memory record
+    and restored on both the async recall path (carried on the pending create)
+    and the sync fallback path. Fresh roadblocks are still spawned un-rotated
+    (the barrier row spans the road; the car does the angling).
+  * PROPS SIT FLAT ON THE ROAD. The barrier row used to be placed a flat +0.05 m
+    above the probed ground, and a dormant prop spawned far out is never
+    simulated down onto the tarmac, so the whole row hovered. Props are
+    placement objects with a bottom pivot, so the origin now goes exactly ON the
+    collision ground - no lift, no hover. Cars keep their spawn lift because
+    they are meant to drop and settle; a barrier is not.
 
 --------------------------------------------------------------------------------
  WHAT IS NEW IN 0.3.18 (2026-12-20) - the world-restore fix, zombie ejection, the speed-scaled forward ring
@@ -582,7 +604,7 @@ POLICE ROADBLOCKS
                          ram the barriers or the car, take the police car's
                          wheel. Barrier props are models the game is verified
                          to have (Kerosene's objects.txt "Roadworks &
-                         Barriers"), snapped to the ground where they stand;
+                         Barriers"), snapped to the ground where they stand (v0.3.19: placed exactly ON the collision ground, no hover);
                          the car follows the same rules as every other
                          spawned car: Car State dresses it, and about three in
                          four get a door left open. A model the game refuses
@@ -591,7 +613,7 @@ POLICE ROADBLOCKS
                           refusal - see TROUBLESHOOTING).
                          Roadblocks more than 300 metres behind you are
                          recycled and replaced — with Vehicle Memory on the
-                         whole block (the car and every prop's exact spot) is
+                         whole block (the car and every prop's exact spot and rotation) is
                          REMEMBERED and re-forms exactly where it stood; one
                          you are sitting in is never touched. Switching this
                          on turns Empty Streets on automatically.
@@ -609,7 +631,7 @@ VEHICLE MEMORY
                         metres — is DISABLED into a record: its spot, its
                         heading, its model, its dress (pristine or battered,
                         the same burst tyre, the same open door), and for a
-                        roadblock every prop's exact spot — and re-forms
+                        roadblock every prop's exact spot and rotation — and re-forms
                         EXACTLY WHERE IT STOOD when you come back within 250
                         metres, out of sight when it matters (a record you
                         watch up close — within 60 m — waits until you look

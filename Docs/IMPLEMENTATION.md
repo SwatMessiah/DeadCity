@@ -3,7 +3,7 @@
 > **Internal doc:** the full feature table, the design rationale and the per-version history of the
 > mod. The user-facing front page is [`../README.md`](../README.md).
 >
-> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.18`** (next `0.3.19`).
+> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.19`** (next `0.3.20`).
 > The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.9 = 0.3.9**,
 > v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`.
 > The single source of the number is the constant `kDeadCityVersion`.
@@ -82,13 +82,13 @@ on-screen menu. See *Standalone build* below; it is the portable build to put on
 ### Police roadblocks
 | Switch | Effect |
 |---|---|
-| **Police Roadblocks** | Roadblocks on the streets around you (default **3**), like the police set them up before the city fell: a **police or military car angled across the road** (cop and military cars ONLY — the 13-model table re-verified against Kerosene's *Police & Service* list on 2026-12-18; boats, the trucks and the tank are out, `patriot3` added as the military car; preset and all) behind a **row of 2–3 barrier props** (concrete, plastic and barricade models only) with **cones, drums and barrels** flanking it. **No cops, no NPCs — cars and props only**, exactly as ordered: no driver, no engine, no task, and none of the police-hold natives involved beyond the usual zero-wanted protection. Full physics stay — ram the barriers or the car, take the police car's wheel. Barrier props come from Kerosene's in-game-verified `objects.txt` *Roadworks & Barriers* models, are **ground-snapped** (leonida's probe) and made mission entities like every other spawn; the roadblock car follows the same rules as every other spawned car (*Car State* dresses it, ~1 in 7 gets a door left open). A model the game refuses 3× is blacklisted and the rest keep going. Roadblocks 300 m+ behind you are recycled and replaced — with *Vehicle Memory* on the whole block (car + every prop's live spot) is **remembered** and re-forms exactly where it stood; a roadblock you're sitting in is never touched. Roadblocks keep at least **14 m** apart (v2.9) — fresh and recalled alike — so two barrier rows never pile into one confused mess, and the barrier props are obstacles too (v2.9): no car spawns through a barrier row and no barrier spawns through a car. Switching this on turns *Empty Streets* on automatically. |
+| **Police Roadblocks** | Roadblocks on the streets around you (default **3**), like the police set them up before the city fell: a **police or military car angled across the road** (cop and military cars ONLY — the 13-model table re-verified against Kerosene's *Police & Service* list on 2026-12-18; boats, the trucks and the tank are out, `patriot3` added as the military car; preset and all) behind a **row of 2–3 barrier props** (concrete, plastic and barricade models only) with **cones, drums and barrels** flanking it. **No cops, no NPCs — cars and props only**, exactly as ordered: no driver, no engine, no task, and none of the police-hold natives involved beyond the usual zero-wanted protection. Full physics stay — ram the barriers or the car, take the police car's wheel. Barrier props come from Kerosene's in-game-verified `objects.txt` *Roadworks & Barriers* models, are **ground-snapped** (leonida's probe; v0.3.19: placed exactly ON the ground, no hover) and made mission entities like every other spawn; the roadblock car follows the same rules as every other spawned car (*Car State* dresses it, ~1 in 7 gets a door left open). A model the game refuses 3× is blacklisted and the rest keep going. Roadblocks 300 m+ behind you are recycled and replaced — with *Vehicle Memory* on the whole block (car + every prop's live spot and rotation) is **remembered** and re-forms exactly where it stood; a roadblock you're sitting in is never touched. Roadblocks keep at least **14 m** apart (v2.9) — fresh and recalled alike — so two barrier rows never pile into one confused mess, and the barrier props are obstacles too (v2.9): no car spawns through a barrier row and no barrier spawns through a car. Switching this on turns *Empty Streets* on automatically. |
 | **Roadblock Count** | 1–8 roadblocks (saved). |
 
 ### Vehicle memory
 | Switch | Effect |
 |---|---|
-| **Vehicle Memory** | *(v2.5, default on)* The cars belong to the city, not to you: a car culled for distance — a parked car past 2.2× your Car Radius, traffic or roadblock past 300 m — is disabled into a **record**: its spot, its heading, its model, its dress (pristine or battered with the same burst tyre, the same open door), and for a roadblock every prop's live spot and model — and re-forms **exactly where it stood** when you come back within **250 m**, out of sight (a record you are watching **up close** — within 60 m — waits until you look away, for up to 15 s after it fell asleep; past that a car is a speck and may materialise in view — an unbounded gate held every record forever on an open street, the v2.5 fix). **The count is always topped up (v3.5)**: fresh spawns of that kind fill the cap *minus* the slots reserved for the memories in range, and the recall job claims those reserved slots — so coming back brings your remembered cars home **and** keeps the city full (the old v2.5 rule — fresh spawns standing aside entirely while a memory was pending — let the living count stall far below the cap). **No two cars ever form on the same spot (v2.7)**: every placement — fresh or recalled — is refused when another car (a live one, yours, or a remembered car on its way back to that spot) already holds it, so cars stop stacking on one road node and bursting apart; a roadblock whose car spot is taken is built car-less (its barrier row still goes down), and a record whose spot is taken waits for it to clear instead of blocking the whole kind. **(v2.9)** the same occupancy test now also treats live and remembered roadblock **props** (barriers, cones, barrels) as obstacles, and a recalled roadblock additionally keeps its **14 m** distance from every other block. A **destroyed** car is not remembered: destroyed stays destroyed (a burnt-out roadblock keeps its barrier row as debris worth keeping). Up to **200** vehicles are remembered; past that the farthest memory is forgotten. Switch off for the old behaviour: distant cars are simply gone and fresh ones spawn in their place. Memories last the session — a game restart starts a fresh city. |
+| **Vehicle Memory** | *(v2.5, default on)* The cars belong to the city, not to you: a car culled for distance — a parked car past 2.2× your Car Radius, traffic or roadblock past 300 m — is disabled into a **record**: its spot, its heading, its model, its dress (pristine or battered with the same burst tyre, the same open door), and for a roadblock every prop's live spot, model and rotation — and re-forms **exactly where it stood** when you come back within **250 m**, out of sight (a record you are watching **up close** — within 60 m — waits until you look away, for up to 15 s after it fell asleep; past that a car is a speck and may materialise in view — an unbounded gate held every record forever on an open street, the v2.5 fix). **The count is always topped up (v3.5)**: fresh spawns of that kind fill the cap *minus* the slots reserved for the memories in range, and the recall job claims those reserved slots — so coming back brings your remembered cars home **and** keeps the city full (the old v2.5 rule — fresh spawns standing aside entirely while a memory was pending — let the living count stall far below the cap). **No two cars ever form on the same spot (v2.7)**: every placement — fresh or recalled — is refused when another car (a live one, yours, or a remembered car on its way back to that spot) already holds it, so cars stop stacking on one road node and bursting apart; a roadblock whose car spot is taken is built car-less (its barrier row still goes down), and a record whose spot is taken waits for it to clear instead of blocking the whole kind. **(v2.9)** the same occupancy test now also treats live and remembered roadblock **props** (barriers, cones, barrels) as obstacles, and a recalled roadblock additionally keeps its **14 m** distance from every other block. A **destroyed** car is not remembered: destroyed stays destroyed (a burnt-out roadblock keeps its barrier row as debris worth keeping). Up to **200** vehicles are remembered; past that the farthest memory is forgotten. Switch off for the old behaviour: distant cars are simply gone and fresh ones spawn in their place. Memories last the session — a game restart starts a fresh city. |
 
 ### Zombies
 | Switch | Effect |
@@ -1064,6 +1064,35 @@ Implementation notes, for anyone reading the source:
     `load settled - world release re-asserted` string; only `DeadCity.asi` shipped to the game folders
     (`G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\`), the standalone stays a release artifact
     in `output\`. All copies MD5-verified identical.
+
+- **Roadblock props remember their rotation + sit flat on the road (v0.3.19)** — the owner's two asks:
+  *"store the rotation pos when respawning them after player revisits"* and *"some float tiny bit above
+  the road ... spawn them directly without offset (think cars have a height offset)"*.
+  - **Prop rotation memory.** `VRec` (the vehicle-memory record) already stored `propPos[6]` /
+    `propModel[6]` for a roadblock's props but not their rotation. New `Vector3 propRot[6]`;
+    `rememberBlock` now reads `ENTITY::GET_ENTITY_ROTATION(b.props[k], 2)` per prop. On recall the
+    rotation is written back with `ENTITY::SET_ENTITY_ROTATION(e, rot, 2, TRUE)` — the SAME matched
+    GET/SET pair ViceHook's own `flipVehicle` menu uses on this build (units param `2` on both sides),
+    so the units cancel and the round-trip is exact. This sidesteps the item-15 "rotation units are
+    runtime-learned" trap entirely: that trap was about *deriving* a rotation from a heading, and this
+    is a pure round-trip of a value the game itself reported. Only *recalled* props get their saved
+    rotation back — fresh roadblocks are still spawned un-rotated (the barrier row spans the road, the
+    car does the angling) — so a roadblock the player knocked over comes back the way they left it.
+    Both recall paths are covered: the async path carries the rotation on a new `Pending.propRot` field
+    (set in `vehRecallBatch`, applied in `adoptBlockRecallProp` behind an `exists()` guard, since
+    `adoptPropInto` deletes a prop when the row is full and the local handle stays non-zero); the sync
+    fallback applies it right after `placeProp` in `recallBlock`.
+  - **Props sit flat on the road.** `propSpot` used to place a fresh prop at `gz + 0.05` above the
+    probed collision ground — and a dormant prop spawned far from the player is never simulated down
+    onto the tarmac, so the whole barrier row hovered a few centimetres. Props are placement objects
+    with a bottom pivot, so the origin now goes exactly ON the collision ground (`out.z = gz`, no
+    lift). Cars keep `kSpawnLift` (0.6 m) because they are meant to drop and settle under physics; a
+    barrier is not. (Recalled props already used their recorded position with no snap, so they were
+    never affected by the offset.)
+  - Version **0.3.19** (`kDeadCityVersion`); both builds rebuilt clean, `dumpbin /exports` clean
+    (3 names on the addon, none on the standalone), both binaries carry `0.3.19`; only `DeadCity.asi`
+    shipped to the game folders (`G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\`), the
+    standalone stays a release artifact in `output\`. All copies MD5-verified identical.
 
 ---
 

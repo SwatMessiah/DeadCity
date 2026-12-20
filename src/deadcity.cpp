@@ -347,7 +347,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.18";
+const char kDeadCityVersion[] = "0.3.19";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -1124,6 +1124,13 @@ struct VRec {
     uint8_t nProps = 0;    // roadblock only: the barrier row and cones, exactly as they stood
     Vector3 propPos[6];
     Model* propModel[6] = {};
+    // v0.3.19 (owner: "store the rotation pos when respawning them after player revisits"): each
+    // prop's EXACT rotation as it stood when it was culled — read with GET_ENTITY_ROTATION(e, 2) and
+    // written back with SET_ENTITY_ROTATION(e, rot, 2, TRUE), the same matched pair ViceHook's own
+    // menu uses on this build, so the units cancel and the round-trip is exact (no degrees/radians
+    // guess — the item-15 "props are not rotated" trap was about setting rotation FROM a heading,
+    // which this is not). A prop the player knocked over comes back over the way it fell.
+    Vector3 propRot[6];
     double sleptAt = 0;    // when the record was created (the bounded-gate clock)
 };
 std::vector<VRec> g_vrecs;
@@ -1179,6 +1186,7 @@ void rememberBlock(const Block& b) {
         if (r.nProps == 0 && !r.m) r.pos = coords(b.props[k]);  // debris-only: the wake check needs a spot
         r.propPos[r.nProps] = coords(b.props[k]);
         r.propModel[r.nProps] = b.pmodel[k];
+        r.propRot[r.nProps] = ENTITY::GET_ENTITY_ROTATION(b.props[k], 2);  // v0.3.19: the exact rotation it stood at
         ++r.nProps;
     }
     if (!r.m && r.nProps == 0) return;  // nothing left to remember
@@ -1232,6 +1240,7 @@ struct Pending {
     Model* model = nullptr;  // ZModel* for the zombie kinds (both carry name/key/fails)
     Vector3 pos{};
     float heading = 0.f;
+    Vector3 propRot{};      // v0.3.19 CK_BLK_RECALL_PROP: the prop's saved rotation, restored on landing
     // Per-kind payload — only the fields the kind reads are meaningful:
     Vehicle replace{};      // CK_CAR_FRESH: the ambient car deleted when the new one lands
     bool police = false;    // CK_CAR_FRESH: the police roll (preset + Car.police)
@@ -2791,6 +2800,11 @@ void adoptBlockRecallCar(Vehicle v, const Pending& p) {
 }
 void adoptBlockRecallProp(Entity e, const Pending& p) {
     adoptPropInto(blockEnsure(p.blockTag), e, p.model);
+    // v0.3.19: restore the prop's exact saved rotation (the matched GET/SET pair, units cancel). A
+    // recalled barrier/cone/barrel comes back the way it stood — or the way the player left it lying.
+    // exists() guards the row-full case (adoptPropInto deletes the extra prop; the local handle stays
+    // non-zero but the entity is gone, and DOES_ENTITY_EXIST catches it).
+    if (exists(e)) ENTITY::SET_ENTITY_ROTATION(e, p.propRot, 2, TRUE);
 }
 
 // ---------------------------------------------------------------- the collector (runs on the tick)
@@ -3238,10 +3252,15 @@ bool placeProp(const Model* m, const Vector3& at, Entity& out) {
 // v0.3.9: the snap is factored out (propSpot) so the async issue path can ground-snap at ISSUE time
 // too — the collector adopts a prop exactly where its create was fired, so the snap has to happen
 // before the fire, not after.
+// v0.3.19 (owner: "some float tiny bit above the road ... spawn them directly without offset"): the
+// barrier row used to sit a flat +0.05 m above the probed ground, and a dormant prop spawned far out
+// is never simulated down onto the tarmac, so the whole row hovered. Props are placement objects
+// (bottom pivot), so the origin now goes exactly ON the collision ground — no lift, no hover. Cars
+// keep their kSpawnLift because they are meant to drop and settle; a barrier is not.
 void propSpot(const Vector3& at, Vector3& out) {
     out = at;
     float gz;
-    if (groundZ(at.x, at.y, at.z + 2.f, &gz) && fabsf(gz - at.z) < 3.f) out.z = gz + 0.05f;
+    if (groundZ(at.x, at.y, at.z + 2.f, &gz) && fabsf(gz - at.z) < 3.f) out.z = gz;
 }
 bool spawnProp(const Model* m, const Vector3& at, Entity& out) {
     Vector3 spot;
@@ -3516,6 +3535,7 @@ bool recallBlock(const VRec& r) {
     for (int k = 0; k < r.nProps; ++k) {
         Entity pe{};
         if (placeProp(r.propModel[k], r.propPos[k], pe)) {
+            ENTITY::SET_ENTITY_ROTATION(pe, r.propRot[k], 2, TRUE);  // v0.3.19: the exact saved rotation
             b.props[b.nProps] = pe;
             b.pmodel[b.nProps] = r.propModel[k];
             ++b.nProps;
@@ -4502,6 +4522,7 @@ void vehRecallBatch(int budget) {
                     q.kind = CK_BLK_RECALL_PROP;
                     q.model = r.propModel[k];
                     q.pos = r.propPos[k];
+                    q.propRot = r.propRot[k];  // v0.3.19: carried to the collector, applied on landing
                     q.blockTag = btag;
                     q.vrec = r;
                     if (vissue(q)) { issuedAny = true; spotPush(r.propPos[k], true, btag); }
