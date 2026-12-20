@@ -9,7 +9,7 @@ horde that hears your running, your engine and your gunshots. The cars and the d
 > An early mod on a young modding scene. It works — but **expect bugs**: crashes, missing models,
 > odd spawns. Test it, report what breaks, enjoy the apocalypse.
 >
-> **Version 0.3.15** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
+> **Version 0.3.16** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
 > **Vodka (0.7.7 → 0.8.1)** and **Larp**. Prebuilt binaries: the **Releases** page of this repo.
 > *(Numbering: the mod is pre-1.0. The version markers in the source comments and the older
 > changelog entries keep the old `3.x` numbers of the same work — v3.8 = 0.3.8, v3.9 = 0.3.9.)*
@@ -78,7 +78,9 @@ where they are).
   the sound. Aim with your weapon and press **Y / triangle** to whistle them to where you stood.
   **Noise calls more dead, not just the ones already out:** a gunshot, a horn blast or engine noise
   while driving — or a zombie spotting you — spawns a **wave** of fresh zombies out of sight that run
-  to the sound (one global cooldown keeps waves apart whatever the source, so driving cannot flood).
+  to the sound (one global cooldown keeps waves apart whatever the source, so driving cannot flood;
+  0.3.16: waves are **silent** — the corner message was removed). A gunshot or the horn carries up to
+  the **Noise Radius (default 500 m, 0.3.16)** — roughly the whole neighbourhood.
   Every corpse falls and stays where it fell.
 - **The city remembers.** Distant cars and zombies sleep as *memories* and return exactly where they
   stood when you come back; the living count is always topped up to your setting, with slots held
@@ -90,8 +92,9 @@ where they are).
 Every feature has its own switch and every number its own setting — explained row by row in the
 in-game menu. Key defaults: Parked Car Count 100 · Abandoned Traffic Count 150 · Zombie Count 150
 (setting cap 200, but the game's per-script ped limit holds the horde near **96** — see Known bugs) ·
-Car Radius 200 m · noise radii 250 / 180 / 100 m · waves of 8 every 20 s · zombie mix 50 / 50 / 5
-(male / female / fat — relative weights, normalised internally to 100%, so any values you type work).
+Car Radius 200 m · noise radii 500 / 180 / 100 m (shot+horn / engine / run) · waves of 8 every 20 s ·
+zombie mix 50 / 50 / 5 (male / female / fat — relative weights, normalised internally to 100%, so any
+values you type work) · Zombie Regrowth on (0.3.16: a cleared area slowly gets new dead).
 **After a mod update:** saved values override new defaults — press **Reset Dead City Settings** once
 to pick the new ones up.
 

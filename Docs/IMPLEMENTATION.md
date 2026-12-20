@@ -3,7 +3,7 @@
 > **Internal doc:** the full feature table, the design rationale and the per-version history of the
 > mod. The user-facing front page is [`../README.md`](../README.md).
 >
-> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.15`** (next `0.3.16`).
+> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.16`** (next `0.3.17`).
 > The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.9 = 0.3.9**,
 > v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`.
 > The single source of the number is the constant `kDeadCityVersion`.
@@ -95,14 +95,14 @@ on-screen menu. See *Standalone build* below; it is the portable build to put on
 |---|---|
 | **Wandering Zombies** | The three arcade zombie models (`ag_beuz_m_00/01`, `ag_beuz_f_00` — the ones leonida-undead proved work) wander the streets near you (default **150**, 5–200), arriving in **crowds**: every spawn spot gathers **1–7** of the dead, fanned out a few metres — dead congregate where they fell. They arrive **paced**, never as a flood: 300 at once crashed the game (v2.2; leonida-undead caps its zombie mode at 16 alive, Kerosene's Zombie Mode at 40), so this build tops out at **200** — if it stutters, lower the count. The living count is **always topped up (v3.5)**: paced crowds of 1–7 keep arriving around you from **100–150 m** out up to the Zombie Count, whether Zombie Memory is on or off — and with memory on some of those slots are reserved for the specific dead returning where they fell (see below). Spawned by weight: **50 / 50 / 5** (v0.3.15) normal male (`ag_beuz_m_00`) / female (`ag_beuz_f_00`) / the fat, hulk-like male (`ag_beuz_m_01`) — relative weights, normalised internally; the rates are settings below. They never flee, fight to the death, and are not knocked over by small impacts — but every death is final and **every corpse falls the leonida way**: a per-frame death pass ragdolls and finishes off any dead zombie the instant it dies, whatever killed it — shot, run over, slammed into a wall (v2.4 only noticed deaths on its 0.5 s poll, so some bodies stood or slid a beat; v2.5's death pass runs every frame); a **moving car** puts one down the same way — and since v2.8 the car's reach is a **box in the car's own space** (whole car plus a metre, bonnet and roof included) and only has to be faster than a crawl (1.5 m/s), so a bumped survivor can no longer ride the bonnet alive until the next hit; a zombie riding a **stopped** car is put down too, and a crawl below 1.5 m/s still just pushes. Get within the **Aggro Radius** (default 15 m) and they attack — but only if they can **see** you: walls and vehicles block their view, moving slowly (crouched or careful) halves how far they notice you, and a zombie that loses sight of you runs to the **last place it saw you** (*Zombie Vision* setting). Switching this on turns *Empty Streets* on automatically. **Killed zombies stay**: the body lies on the ground where it fell (dead bodies never get up for noise and are never swept). Bodies pile up — past **25 corpses** the oldest are removed, and any body older than **90 s** goes regardless; *Clear My Spawns*, switching the addon off, *Turn Everything Off* or a restart removes them all at once. |
 | **Zombie Memory** | *(v2.4, default on)* The dead belong to **places, not to you**: a zombie past **330 m** is disabled into a **record** — its last position, its model, whether it fell there — and re-enabled **at that exact spot** when you come back within **280 m**, out of sight **when it matters**: a record you are watching **up close** (within 80 m) waits until you look away, for up to 15 s after it fell asleep; past that a re-enabled zombie is a speck and may materialise in view without being seen — an unbounded gate never fired on an open street and the city drained into memories that never came back (the v2.5 "no zombies are coming" fix). Bodies stay where they fell **across the whole city** — return and they are re-laid exactly there, under the same 25-corpses / 90 s rules. **Enabling fills the area around you** (v2.6): four close knots (20–70 m) of 2–5 each appear at once — pre-aged, so they do not wait out of sight — plus two far knots (70–140 m) of 3–8 that wait like any other memory; the Zombie Count cap and the recall pacing keep it from being a flood. Clear a corner and it **stays cleared**: move 150 m+ and fresh **knots — up to two, of 3–10 each** (v3.0) — form on the **~100-150 m ring (100–150 m ahead)**, out of sight (v0.3.13: the ring moved in to 100-150 m so the ped models actually stream and the dead are visible) — you have to travel to find new dead. Up to **300** places are remembered; past that the farthest memory is forgotten. Switch it off and the dead are not remembered at all: anything past **330 m** is simply gone and never returns (the living count is still topped up either way). Memories last the session — a game restart starts a fresh city. |
-| **Zombie Regrowth** | *(v2.4, default **off**)* A cleared area slowly gets new dead: while nothing is known within **280 m** of you, **1–3** fresh zombies form out of sight on the **~100-150 m ring (100–150 m)** every **2 minutes**. Off by default — with it off the city stays depleted wherever you cleared it until you move on (*Zombie Memory*) or shoot (*Dynamic Waves*). |
+| **Zombie Regrowth** | *(v2.4; **default ON** since v0.3.16)* A cleared area slowly gets new dead: while nothing is known within **280 m** of you, **1–3** fresh zombies form out of sight on the **~100-150 m ring** every **2 minutes**. On by default — a cleared city slowly refills even if you never move on. Switch it off and the city stays depleted wherever you cleared it until you move on (*Zombie Memory*) or shoot (*Dynamic Waves*). |
 | **Zombie Count / Aggro Radius / Zombie Speed** | 5–200 zombies (default **150**) — the cap on how many may be **out at once** — the living count is always topped up to it (v3.5), and with *Zombie Memory* on some slots are held for the specific dead returning; the dead arrive in paced knots and this build tops out at 200 — 300 at once crashed it (v2.2); if it stutters, lower this. **NOTE (0.3.14, value 0.3.15):** the game stops one script at the peds it owns (~120 documented, refusals at ~143-148 on this build), so the mod caps its **total** owned peds (living + corpses + in-flight creates) at **96** (`kPedOwnBudget`) — a Zombie Count above that reads as *"96 of 150"* and is the game's limit, not a bug (pushing past it crashed the game at 123/148 owned mission peds and blacklisted all three zombie models). **0.3.15:** the estimate itself was undercounting — culled/sleeping peds were erased from `g_zoms` without `deleteEntity`, so the game hit its real cap anyway and the refusal cascade drained the horde to 0; both cull paths now delete the ped (the memory respawns a fresh one). 5–50 m aggro, line-of-sight detection toggle (default on, *Zombie Vision* above), *Shamble / Slow / Walk* pace (saved). |
 | **Male / Female / Fat Male Zombie Rate** | Spawn weight per model (default **50 / 50 / 5**, saved; 0–100, step 5). They are **relative weights normalised internally** (v0.3.15): `pickZom` sums the three and rolls inside the total, so they do **not** have to add up to 100 — 50/50/5 rolls as ~48/48/5 %, 70/80/30 as ~39/44/17 %. **0 switches a model off** (e.g. Fat Male at 0 hides the hulk entirely); all three at 0 falls back to a uniform pick. Applies to waves too. |
-| **Hear Shots / Noise Radius** | Gunshots **you** fire — and the **horn** you sound in a vehicle (v3.3) — within earshot (default **250 m**, the longest of the three noise radii, so a sound anywhere in the city already draws them) make nearby zombies stop and run towards the noise; they go back to wandering once they arrive or the excitement dies down. (saved) |
+| **Hear Shots / Noise Radius** | Gunshots **you** fire — and the **horn** you sound in a vehicle (v3.3) — within earshot (default **500 m** since v0.3.16, 30-500, the longest of the three noise radii, so a sound anywhere around you already draws them) make nearby zombies stop and run towards the noise; they go back to wandering once they arrive or the excitement dies down. (saved) |
 | **Engine Noise / Engine Radius** | Driving is noise: zombies within the **Engine Radius** (default 180 m) of your *moving* vehicle stop wandering and run towards it — they chase the car wherever it goes and attack it once you are inside the Aggro Radius. Parked or crawling makes no draw; a zombie already attacking is left to it. (saved) |
-| **Footstep Noise / Run Radius** | Running is noise, and speed is the volume: crouching or walking slow stays quiet (*Zombie Vision* only halves how far they notice you), **running** draws every zombie within the **Run Radius** (default 100 m, 10–150) towards you — they keep chasing while you run, like the engine. The engine draws further (180 m); a gunshot and the horn furthest of all (250 m). Does not call waves. (saved) |
+| **Footstep Noise / Run Radius** | Running is noise, and speed is the volume: crouching or walking slow stays quiet (*Zombie Vision* only halves how far they notice you), **running** draws every zombie within the **Run Radius** (default 100 m, 10–150) towards you — they keep chasing while you run, like the engine. The engine draws further (180 m); a gunshot and the horn furthest of all (500 m, v0.3.16). Does not call waves. (saved) |
 | **Whistle Radius** | The game's own whistle gesture, amplified: **aim with your weapon** and press the whistle button (the pad's **Y** — the triangle). The whistle is *your voice*: every living zombie within the radius (default 50 m) of **you** runs to **where you stood when you whistled** — the aim is only the game's gesture, not the destination. Move off afterwards and they go to that spot, not after you. No pad, no whistle — the gesture is the only trigger. (saved) |
-| **Dynamic Waves** | Noise — **a gunshot you fire, the horn, engine noise while driving, or a zombie spotting you** (v0.3.15: horn + engine joined the shot/detection sources) — calls a wave: **Wave Size** (default 8) zombies spawn *out of sight*, 55–110 m out, in **knots of 1–7** per spot and about half of them behind you, and run at the noise (they attack when close, like the rest of the horde). **Wave Cooldown** (default 20 s, 5–60) keeps waves apart **whatever the source** (one global cooldown — driving/honking cannot flood); a corner message announces each one. Waves add on top of the wander count (hard cap 200 zombies) and work on their own — with *Wandering Zombies* off, wave zombies still wander, attack and are culled normally. |
+| **Dynamic Waves** | Noise — **a gunshot you fire, the horn, engine noise while driving, or a zombie spotting you** (v0.3.15: horn + engine joined the shot/detection sources) — calls a wave: **Wave Size** (default 8) zombies spawn *out of sight*, 55–110 m out, in **knots of 1–7** per spot and about half of them behind you, and run at the noise (they attack when close, like the rest of the horde). **Wave Cooldown** (default 20 s, 5–60) keeps waves apart **whatever the source** (one global cooldown — driving/honking cannot flood). Waves are **silent** since v0.3.16 (the "the dead are coming" corner notify was removed, owner). Waves add on top of the wander count (hard cap 200 zombies) and work on their own — with *Wandering Zombies* off, wave zombies still wander, attack and are culled normally. |
 
 ### Criminal profile
 | Switch | Effect |
@@ -129,9 +129,9 @@ default; it never touches Kerosene itself, other addons or your game saves).
 2. Start the game — or press **Insert** in game (ViceHook's reload key) if it is already running.
 3. Open the Kerosene menu → **Addons > Dead City**. A corner message confirms it loaded.
 
-**Enable Dead City** — the master switch, saved — starts **off**: switch it on and everything the
-feature switches say (all **on** by default — night, fog and regrowth excepted, the optional mood
-and the opt-in regrowth) comes to
+**Enable Dead City** — the master switch, deliberately **not saved** — starts **off** at every game
+launch: switch it on and everything the
+feature switches say (all **on** by default — night and fog excepted, the optional mood) comes to
 life at once. Switch it off and everything
 Dead City does is undone (spawns removed, world, clock, weather and police handed back) while the
 feature switches keep their state — switching back on restores exactly what you had. Kerosene's
@@ -282,13 +282,13 @@ Implementation notes, for anyone reading the source:
   does the angling (`spawnVehicle` takes a heading, so its units are the native's own). A prop model
   the game refuses 3× is blacklisted like the vehicle models; if every barrier model fails the
   roadblocks spawn car-only rather than not at all.
-- **Noise is a volume ladder** (owner's rule, v2.2; radii raised to the ~250 m spawn ring in v3.3):
+- **Noise is a volume ladder** (owner's rule, v2.2; shot+horn raised to 500 m in v0.3.16):
   crouch/slow walk = quiet, **running** = Run Radius (100 m), engine = Engine Radius (180 m),
-  gunshot **and horn** = Noise Radius (250 m). Every draw has a
+  gunshot **and horn** = Noise Radius (**500 m**, v0.3.16 — "more or less all around"). Every draw has a
   location — running and the engine track the player, a shot is at its spot, the whistle at where
   you stood — and only sight turns a draw into a chase, never a hardlock. Running is detected
   through the desired move blend ratio (standing 0, crouch < 0.35, walk ≈ 0.47, run ≈ 1.0; above
-  0.7 counts) and never calls waves. Night, fog and regrowth start off; every
+  0.7 counts) and never calls waves. Night and fog start off; **regrowth starts ON (v0.3.16)**; every
   other feature starts on.
 - **Why the sweep — not the holds — empties the streets (v2.3)**: the density multipliers only
   hold for the frames the script actually runs (Kerosene's Density-None note, 0.11.1 — "the game
@@ -929,6 +929,37 @@ Implementation notes, for anyone reading the source:
     `0.3.14`; only `DeadCity.asi` shipped to the game folders (`G:\Vodka-v0.8.1\mods\`,
     `G:\Larp-v1.4-rc.2-windows\mods\`), the standalone stays a release artifact in `output\`. All copies
     MD5-verified identical.
+- **The 500 m earshot, silent waves, regrowth on by default (v0.3.16)**: the owner's 0.3.15 session —
+  *"okok its getting better !!! now pls increasr shoot honk zombie hear range to like 500m so it detects
+  more or less all arpund and remove the message fully 'The dead are cpming' after i shoot / dynamic
+  wave, and enable zombie regrow slso by default"*. Three tuning changes, all in `src/deadcity.cpp`:
+  - **Noise Radius 250 → 500 m** (slider max 300 → 500): the gunshot **and** horn earshot (both read
+    `g_noiseRadius`), so a sound anywhere around the player already draws the dead. The engine (180 m)
+    and running (100 m) radii are unchanged — the owner asked only for shoot/honk — and the volume
+    ladder keeps its order (run < engine < shot/horn). Defaults changed in the `g_noiseRadius` init,
+    `resetDefaults`, the Kerosene `regSaved` default + range + description, the standalone `iniGet`
+    default and the F5 `nit` range + description. **Gotcha:** a 0.3.15 "Reset Dead City Settings" press
+    persisted Noise Radius = 250 into `values.ini` (the reset pushes defaults through `item_set_int`,
+    which persists), so the 500 default needs another Reset (or the slider) after the update.
+  - **The "Dead City: the dead are coming" corner notify is REMOVED** from `maybeWave` — waves still
+    spawn and still run at the noise (gunshot / horn / engine / a spot), silently. The stale
+    "announces each wave" wording in both UI descriptions and the dynamic-waves section comment was
+    corrected to match.
+  - **Zombie Regrowth starts ON** (was opt-in): the `g_zomRegrow` default flipped false → true in the
+    global init, `resetDefaults`, the Kerosene `regFeat` registration default + description, the
+    standalone `iniGet` default and the F5 `tog` description; the Reset button and master-switch
+    descriptions no longer list regrowth among the features that come back off. The `onEffectsOff`
+    line (`g_zomRegrow = false`) is deliberately UNCHANGED — that is the explicit "Turn Everything
+    Off" action, not a default.
+  - **Stale-description sweep found on the way:** three menu/comment strings still quoted the old
+    230-270 m zombie ring (v0.3.13 moved it to 100-150 m): the Zombie Memory description, the prefill
+    comments and the refiller comment — corrected to 100-150 m in the same build (both builds rebuilt
+    after the string fixes so the shipped binaries carry the corrected text).
+  - Version **0.3.16** (`kDeadCityVersion`); both builds rebuilt clean, `dumpbin /exports` clean
+    (3 names on the addon, none on the standalone), both binaries carry `0.3.16`, no stale `0.3.15`
+    and no "the dead are coming" string; only `DeadCity.asi` shipped to the game folders
+    (`G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\`), the standalone stays a release
+    artifact in `output\`. All copies MD5-verified identical.
 
 ---
 

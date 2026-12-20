@@ -13,6 +13,15 @@
 // switching Parked Cars, Abandoned Traffic, Police Roadblocks, Wandering Zombies or Dynamic Waves
 // on turns Empty Streets on automatically, so no live drivers or pedestrians share the streets.
 //
+// v0.3.16: the owner's tuning pass (0.3.15 session: "okok its getting better !!! now pls increasr shoot
+// honk zombie hear range to like 500m so it detects more or less all arpund and remove the message
+// fully 'The dead are cpming' after i shoot / dynamic wave, and enable zombie regrow slso by default").
+// Three changes: (1) the Noise Radius (gunshot AND horn earshot) default 250 -> 500 m, slider max 300 ->
+// 500 — a sound anywhere around you already draws the dead; (2) the "Dead City: the dead are coming"
+// corner notify on every wave is REMOVED — waves still spawn and run at the noise, silently; (3) Zombie
+// Regrowth now starts ON (was opt-in): a cleared area slowly gets new dead (1-3 per 2 min while nothing
+// is remembered within 280 m) unless the owner switches it off.
+//
 // v0.3.15: the ped-ownership leak + the spawn-quality pass (owner, 0.3.14 session: "NO ZOMBIES I SEE
 // 0 ZOMBIES WHEN I DRIVE AWAY", "some cars spawn but like 10m in front of my while driving and i hit
 // the car/roadblock", "MAKE DURE THEY DO NOT SPAWN IN WATER", "when the player makes noise like
@@ -285,7 +294,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.15";
+const char kDeadCityVersion[] = "0.3.16";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -350,7 +359,7 @@ bool g_wavesOn = false;  // dynamic waves: noise or detection calls a wave
 bool g_vehMemory = true;   // vehicle memory (v2.5): distant vehicles sleep as records and return on approach
 bool g_lockPsych = true;   // lock psychometer (v2.5): the criminal-profile score stops moving while enabled
 bool g_zomMemory = true;   // zombie memory (v2.4): distant zombies sleep as records (spot + model + fell?) and return on approach
-bool g_zomRegrow = false;  // zombie regrowth (v2.4, default off): a depleted area slowly gets new dead
+bool g_zomRegrow = true;  // zombie regrowth (v2.4; v0.3.16 default ON, owner): a depleted area slowly gets new dead
 bool g_fogOn = false;    // foggy weather, locked
 bool g_policeCars = true;
 bool g_hearShots = true;
@@ -364,8 +373,9 @@ int g_trafficRange = 1;   // 0 Tight, 1 Normal, 2 Wide — how far the abandoned
 int g_blockCount = 3;     // 1..8 police roadblocks on the streets near you
 int g_zombieCount = 150;  // 5..200, in crowds of 1..7 per spawn spot — owner, 2026-12-19: default 150
 int g_aggroRadius = 15;   // metres, 5..50
-int g_noiseRadius = 250;  // metres, 30..300 — gunshot AND horn earshot (v3.3: 120 -> 250, = the
-                          // ~250 m spawn ring, so a sound anywhere in it already draws the dead)
+int g_noiseRadius = 500;  // metres, 30..500 — gunshot AND horn earshot (v3.3: 120 -> 250; v0.3.16:
+                          // -> 500, owner: "increasr shoot honk zombie hear range to like 500m so it
+                          // detects more or less all arpund" — a sound anywhere nearby draws the dead)
 int g_engineRadius = 180; // metres, 30..300 — how far the sound of an engine carries (v3.3: 100 -> 180)
 int g_runRadius = 100;    // metres, 10..150 — how far the sound of running carries (v3.3: 40 -> 100)
 int g_whistleRadius = 50; // metres, 10..200 — how far a whistle carries
@@ -541,7 +551,7 @@ bool spawnThrottled() { return g_tNow < g_spawnBackoffUntil; }
 // with cars/zombies roadblock etc"). So the first stretch after Enable runs in prefill mode: every
 // spawn band starts CLOSE (25..40 m) and reaches the configured radius, so the dead city is around you
 // immediately. When the counts are met, or after kPrefillSec, prefill ends and the bands go back to the
-// no-pop-in steady ones (150..200 m traffic/parked/roadblocks, 230..270 m zombies) — the rule that
+// no-pop-in steady ones (150..200 m traffic/parked/roadblocks, 100..150 m zombies) — the rule that
 // keeps a car from appearing in front of the camera while driving (item 30) stays exactly as it was
 // for everything that happens later.
 // v0.3.9: 20 -> 120 s. The async create pipeline fills far faster than the old synchronous spawns,
@@ -985,7 +995,7 @@ const float kRecWakeR = 280.f;     // metres: within this a record is re-enabled
 // city drained into memories and the streets ahead stayed empty.
 const float kDiscoverMove = 150.f;
 const float kDiscoverR = 280.f;  // v3.3: was 200 — a knot formed at 230-270 must count as "known"
-const double kRegrowEvery = 120.0;  // seconds between regrowth knots (Zombie Regrowth toggle, default off)
+const double kRegrowEvery = 120.0;  // seconds between regrowth knots (Zombie Regrowth toggle, default on since v0.3.16)
 const int kMaxRecs = 300;           // dormant records remembered; past this the farthest is forgotten
 // The out-of-sight gate is BOUNDED (v2.5 fix, owner 2026-12-18: "no zombies are coming"). A record
 // only waits for its line of sight to be blocked while it is close enough to notice (kRecPopR) AND
@@ -3516,8 +3526,10 @@ void spawnZomBatch(int budget) {
 }
 
 // ---------------------------------------------------------------- dynamic waves
-// A gunshot, or a zombie spotting the player, calls a wave: more zombies spawn out of sight — 55..110 m out and
-// mostly behind the player — and run at the noise. The cooldown keeps waves from piling up on top of each other.
+// Noise calls the dead (v0.3.15+: a gunshot, the horn, engine noise while driving, or a zombie spotting
+// the player): more zombies spawn out of sight — 55..110 m out and mostly behind the player — and run at
+// the noise. The GLOBAL cooldown keeps waves from piling up on top of each other whatever the source.
+// v0.3.16: the waves are SILENT — the "the dead are coming" corner notify was removed (owner).
 int g_waveBudget = 0;
 bool g_waveJobPending = false;
 Vector3 g_waveNoise{};
@@ -3640,7 +3652,8 @@ void maybeWave(const Vector3& noise) {
         g_waveJobPending = true;
         g_waveJobAt = g_tNow;
         g_nextWave = g_tNow + (double)g_waveCooldown;
-        dcNotify("Dead City: the dead are coming");
+        // v0.3.16: the "the dead are coming" corner notify is REMOVED (owner: "remove the message
+        // fully") — waves still spawn and run at the noise, they just announce themselves silently.
     } else {
         g_nextWave = g_tNow + 3.0;  // the job queue is full: try again shortly
     }
@@ -4360,8 +4373,8 @@ void memoryPass(const Vector3& c) {
         return;  // discovery, once per move
     }
     if (g_zomRegrow && !known && g_tNow - g_lastRegrow > kRegrowEvery) {
-        // Regrowth (toggle, default OFF): a cleared area slowly gets new dead while nothing is
-        // known near you — 1..3 per interval, so even a long session never floods.
+        // Regrowth (toggle, default ON since v0.3.16): a cleared area slowly gets new dead while
+        // nothing is known near you — 1..3 per interval, so even a long session never floods.
         Vector3 spot{};
         if (zomSpot(c, 100.f, 150.f, spot)) {
             makeKnot(rndInt(1, 3), spot);
@@ -4387,7 +4400,7 @@ void managerPass() {
     const bool busy = jobBusy();
     const int aliveNow = aliveZoms();  // one count per tick, reused by the prefill check and the jobs
     // The enable prefill ends when the city is filled up, or when its window is over: from then on the
-    // steady no-pop-in bands (150..200 m cars/traffic, 230..270 m zombies) are back, so driving never
+    // steady no-pop-in bands (150..200 m cars/traffic, 100..150 m zombies) are back, so driving never
     // catches a car appearing in front of the camera.
     if (g_prefill) {
         // v0.3.9: the in-flight creates count toward "done" exactly like landed entities — the
@@ -4609,7 +4622,8 @@ void managerPass() {
     // The refiller (v3.5, owner 2026-12-19: "make sure it always spawns up to 100 regardless how
     // many are remembered"): the living count is ALWAYS topped up to the Zombie Count, memory on or
     // off — the cap counts living zombies only and the memories (g_recs) never consume it. The ring
-    // is 230-270 m out (out of sight, nothing pops in at your feet); the dead you left still sleep
+    // is 100-150 m out (out of sight, nothing pops in at your feet; v0.3.13 moved it in from 230-270
+    // so the models actually stream); the dead you left still sleep
     // as records and return where they fell (the recall job), and discovery/regrowth keep forming
     // new knots ahead. What changed: with Zombie Memory ON there used to be NO refiller at all, so
     // the living count stalled far below the cap (the owner's "13 of 100 ... no zombies") — the
@@ -4815,7 +4829,7 @@ void applyAll() {
     // cars/zombies roadblock etc"): the first stretch of spawns after Enable works close in — cars
     // and traffic from 25 m out to the configured radius, roadblocks 40..140 m, the dead across the
     // whole 30..250 m neighbourhood. managerPass ends the phase when the counts are met or after
-    // kPrefillSec; the steady no-pop-in bands (150..200 / 230..270 m) then apply again, so driving
+    // kPrefillSec; the steady no-pop-in bands (150..200 / 100..150 m) then apply again, so driving
     // never catches a car appearing in front of the camera. v0.3.12: the prefill waits for a deferred
     // reset to finish (the tick calls prefillStart when the reset completes).
     if (!g_resetPending) prefillStart();
@@ -5054,7 +5068,7 @@ void resetDefaults() {
     g_night = g_fogOn = false;  // the optional mood: night and fog start OFF (owner, 2026-12-16)
     g_policeCars = g_zomVision = g_hearShots = g_hearEngines = g_hearRuns = true;
     g_zomMemory = true;         // the dead belong to places (v2.4)
-    g_zomRegrow = false;        // ...and a cleared city stays cleared until you move on (opt-in regrowth)
+    g_zomRegrow = true;         // ...and a cleared area slowly gets new dead (v0.3.16: default ON)
     g_vehMemory = true;         // the vehicles belong to the city too (v2.5)
     g_lockPsych = true;         // ...and the criminal profile stops moving (v2.5)
     g_psyWho = 0;               // both characters
@@ -5064,13 +5078,13 @@ void resetDefaults() {
     g_fogType = 1;       g_carCount = 100;    g_carRadius = 200;    g_carState = 0;
     g_policeRarity = 50; g_trafficCount = 150; g_trafficRange = 1; g_blockCount = 3;    g_zombieCount = 150;
     g_zomRate[0] = 50;   g_zomRate[1] = 50;   g_zomRate[2] = 5;
-    g_aggroRadius = 15;  g_noiseRadius = 250; g_engineRadius = 180; g_runRadius = 100; g_whistleRadius = 50;
+    g_aggroRadius = 15;  g_noiseRadius = 500; g_engineRadius = 180; g_runRadius = 100; g_whistleRadius = 50;
     g_zombieSpeed = 1;   g_waveSize = 8;      g_waveCooldown = 20;
 }
 
 void onReset(void*) {
-    // Factory reset: master off, every feature switch on except night and fog (the optional mood)
-    // and Zombie Regrowth (opt-in) — those come back off — and every setting back to its default.
+    // Factory reset: master off, every feature switch on except night and fog (the optional
+    // mood) — those come back off — and every setting back to its default.
     // The
     // item_set_* calls below update the page and values.ini but do NOT call this addon's
     // callbacks — Kerosene delivers those only for saved values (its restore queue) and user
@@ -5087,7 +5101,7 @@ void onReset(void*) {
     handBack();
     setItemsVisible(false);  // the page matches the master being off
     dcNotify("Dead City: reset to defaults — flip Enable Dead City to run it again");
-    // (night, fog and Zombie Regrowth come back OFF: the optional mood and the opt-in regrowth.)
+    // (night and fog come back OFF: the optional mood.)
 }
 void onEffectsOff(void*, const KeroEventV1*) {
     // "Turn Everything Off": the explicit everything-off. Hand the game back, switch the master
@@ -5298,7 +5312,8 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     // regFeat: a feature toggle — hidden with the page, reset to its default by the Reset button,
     // and not saved (features always start fresh at each game start). def is what the toggle
     // registers with and the Reset button restores: every feature ON, except night and fog —
-    // the optional mood — and Zombie Regrowth (opt-in), which start OFF (owner, 2026-12-16).
+    // the optional mood — which start OFF (owner, 2026-12-16; Zombie Regrowth joined the ON side
+    // in v0.3.16, owner: "enable zombie regrow slso by default").
     auto regFeat = [&](KeroItem it, int def = 1) -> KeroItem {
         if (it) { g_pageItems.push_back(it); g_reset.push_back({it, 0, def}); }
         return it;
@@ -5320,8 +5335,8 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
         "released, the clock and the weather are handed back, the police response is restored — and "
         "the rest of this page is hidden. It ALWAYS starts OFF at every game launch — the switch state "
         "is deliberately not saved — so enable it here to run the dead city. Every feature below starts "
-        "switched ON — except night and fog, the optional mood, and Zombie Regrowth, opt-in, which "
-        "start off: flip this on and the full dead city runs; switch individual features off or on to taste.",
+        "switched ON — except night and fog, the optional mood, which start off: flip this on and the "
+        "full dead city runs; switch individual features off or on to taste.",
         0, onMaster, nullptr);
     // v3.6 (owner, 2026-12-19): the master is deliberately NOT item_set_saved — Dead City always
     // starts DISABLED at every game launch and the owner enables it manually. noteChange only
@@ -5423,18 +5438,19 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
         "up close (within 80 m) waits until you look away, but only for up to 15 s; past that a zombie "
         "is a speck and may appear in view. Bodies "
         "stay where they fell across the whole city. Enabling fills the area around you (20-70 m "
-        "out). The living count is always topped up to the Zombie Count on the ~250 m circle "
-        "(230-270 m ahead, out of sight), so the city always has dead in it and follows you as you "
+        "out). The living count is always topped up to the Zombie Count on the ~100-150 m ring "
+        "(ahead, out of sight), so the city always has dead in it and follows you as you "
         "move; the specific dead you left stay remembered and return to their exact spots when you "
         "come back. Switch off for the old behaviour: the dead are not remembered at all — anything "
         "past 330 m is simply gone and never returns.",
         1, onZomMemory, nullptr));
     g_itZomRegrow = regFeat(api->add_toggle(c, page, "Zombie Regrowth",
         "A cleared area slowly gets new dead: while no memories are left within 280 m of you, 1-3 fresh "
-        "zombies form out of sight on the ~250 m circle (230-270 m) every 2 minutes. Off by default — with it off the city stays "
-        "depleted wherever you cleared it until you move on (Zombie Memory) or shoot (Dynamic "
+        "zombies form out of sight on the ~100-150 m ring every 2 minutes. On by default "
+        "(v0.3.16) — a cleared city slowly refills even if you never move on. Switch off and the city "
+        "stays depleted wherever you cleared it until you move on (Zombie Memory) or shoot (Dynamic "
         "Waves).",
-        0, onZomRegrow, nullptr), 0);
+        1, onZomRegrow, nullptr), 1);
     regSaved(api->add_toggle(c, page, "Zombie Vision",
         "Zombies spot you by line of sight: walls and vehicles block their view, and moving slowly "
         "(crouched or careful) halves how far they notice you. Break their line of sight and they "
@@ -5486,7 +5502,7 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     regSaved(api->add_int(c, page, "Female Zombie Rate", "Relative spawn weight of the female zombie (ag_beuz_f_00) — see Male Zombie Rate.", g_zomRate[1], 0, 100, 5, "%d%%", onZomRateFemale, nullptr), 1, 50);
     regSaved(api->add_int(c, page, "Fat Male Zombie Rate", "Relative spawn weight of the fat, hulk-like male zombie (ag_beuz_m_01) — kept rare; 0 switches it off entirely.", g_zomRate[2], 0, 100, 5, "%d%%", onZomRateFat, nullptr), 1, 5);
     regSaved(api->add_int(c, page, "Aggro Radius", "Zombies attack from this distance; they lose interest beyond it.", g_aggroRadius, 5, 50, 1, "%d m", onAggro, nullptr), 1, 15);
-    regSaved(api->add_int(c, page, "Noise Radius", "How far a gunshot — and the horn — carries. Default 250 m, the same as the ~250 m zombie spawn ring, so a sound anywhere in the city already draws the dead.", g_noiseRadius, 30, 300, 10, "%d m", onNoise, nullptr), 1, 250);
+    regSaved(api->add_int(c, page, "Noise Radius", "How far a gunshot — and the horn — carries. Default 500 m (v0.3.16): a sound anywhere around you already draws the dead.", g_noiseRadius, 30, 500, 10, "%d m", onNoise, nullptr), 1, 500);
     regSaved(api->add_int(c, page, "Engine Radius", "How far the sound of your engine carries (default 180 m).", g_engineRadius, 30, 300, 10, "%d m", onEngineRadius, nullptr), 1, 180);
     regSaved(api->add_toggle(c, page, "Footstep Noise",
         "Running is noise, and speed is the volume: crouching or walking slow stays quiet (Zombie Vision "
@@ -5514,8 +5530,8 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     reg(api->add_info(c, page, "World", "Current holds.", txtWorld, nullptr));
     reg(api->add_action(c, page, "Clear My Spawns", "Delete every car and zombie this addon spawned, now.", onClear, nullptr));
     reg(api->add_action(c, page, "Reset Dead City Settings",
-        "Factory reset: the master off, every feature switch on — night, fog and regrowth off (the "
-        "optional mood and the opt-in regrowth) — and every setting (counts, radii, "
+        "Factory reset: the master off, every feature switch on — night and fog off (the "
+        "optional mood) — and every setting (counts, radii, "
         "rates, states, speeds) back to its default. The page hides until you flip Enable Dead "
         "City again.", onReset, nullptr));
 
@@ -5678,7 +5694,7 @@ void loadConfig() {
     g_vehMemory = iniGet(L"vehmem", 1) != 0;
     g_zombiesOn = iniGet(L"zombies", 1) != 0;
     g_zomMemory = iniGet(L"zommem", 1) != 0;
-    g_zomRegrow = iniGet(L"zomregrow", 0) != 0;
+    g_zomRegrow = iniGet(L"zomregrow", 1) != 0;
     g_zomVision = iniGet(L"zomvision", 1) != 0;
     g_hearShots = iniGet(L"hear", 1) != 0;
     g_hearEngines = iniGet(L"engine", 1) != 0;
@@ -5699,7 +5715,7 @@ void loadConfig() {
     g_zomRate[1] = iniGet(L"zomrate1", 50);
     g_zomRate[2] = iniGet(L"zomrate2", 5);
     g_aggroRadius = iniGet(L"aggro", 15);
-    g_noiseRadius = iniGet(L"noise", 250);
+    g_noiseRadius = iniGet(L"noise", 500);
     g_engineRadius = iniGet(L"engradius", 180);
     g_runRadius = iniGet(L"runradius", 100);
     g_whistleRadius = iniGet(L"whistleradius", 50);
@@ -5781,7 +5797,7 @@ void buildRows() {
     tog("Vehicle Memory", "Culled cars are remembered and return exactly where they stood.", &g_vehMemory, onVehMemory);
     tog("Wandering Zombies", "The three arcade zombie models wander the streets and attack.", &g_zombiesOn, onZombies);
     tog("Zombie Memory", "The dead belong to places: they sleep far away and return where they fell.", &g_zomMemory, onZomMemory);
-    tog("Zombie Regrowth", "A cleared area slowly gets new dead. Off by default (opt-in).", &g_zomRegrow, onZomRegrow);
+    tog("Zombie Regrowth", "A cleared area slowly gets new dead. On by default (v0.3.16).", &g_zomRegrow, onZomRegrow);
     tog("Zombie Vision", "Zombies spot you by line of sight; sneaking halves how far they notice.", &g_zomVision, onZomVision);
     tog("Hear Shots", "Gunshots and the horn draw nearby zombies towards the noise.", &g_hearShots, onHear);
     tog("Engine Noise", "A moving vehicle draws the horde like a gunshot does.", &g_hearEngines, onHearEngines);
@@ -5804,7 +5820,7 @@ void buildRows() {
     nit("Female Zombie Rate", "Relative spawn weight of the female zombie — see Male Zombie Rate.", &g_zomRate[1], 0, 100, 5, "%d%%", onZomRateFemale);
     nit("Fat Male Zombie Rate", "Relative spawn weight of the fat male zombie; 0 switches it off.", &g_zomRate[2], 0, 100, 5, "%d%%", onZomRateFat);
     nit("Aggro Radius", "Zombies attack from this distance.", &g_aggroRadius, 5, 50, 1, "%d m", onAggro);
-    nit("Noise Radius", "How far a gunshot — and the horn — carries.", &g_noiseRadius, 30, 300, 10, "%d m", onNoise);
+    nit("Noise Radius", "How far a gunshot — and the horn — carries. Default 500 m.", &g_noiseRadius, 30, 500, 10, "%d m", onNoise);
     nit("Engine Radius", "How far your engine carries.", &g_engineRadius, 30, 300, 10, "%d m", onEngineRadius);
     tog("Footstep Noise", "Running is noise: it draws the horde towards you.", &g_hearRuns, onHearRuns);
     nit("Run Radius", "How far your running carries.", &g_runRadius, 10, 150, 5, "%d m", onRunRadius);

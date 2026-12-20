@@ -1,5 +1,5 @@
 ================================================================================
- DEAD CITY 0.3.15 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
+ DEAD CITY 0.3.16 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
 ================================================================================
 
  VERSIONING: the mod is pre-1.0. The version markers in the source and the older
@@ -18,8 +18,8 @@
  are remembered — come back and the same dead and the same cars are still
  there, bodies where they fell; clear a corner and it stays cleared until
  you move on. The page is ordered the way you use it: the ENABLE DEAD CITY
- master switch first, then every feature switch — all ON by default, night,
- fog and Zombie Regrowth excepted — then the fine-tuning settings (counts,
+ master switch first, then every feature switch — all ON by default, night and fog
+ excepted — then the fine-tuning settings (counts,
  radii, rates), then the status rows. Your settings are remembered between
  sessions.
 
@@ -34,6 +34,26 @@ automatically — no live drivers or pedestrians share them), and NO POLICE
 EVER RESPOND: the parked police cars are loot only, the wanted level is
 kept at zero and random cops never spawn while the addon is on.
 
+
+--------------------------------------------------------------------------------
+ WHAT IS NEW IN 0.3.16 (2026-12-20) - the 500 m earshot, silent waves, regrowth on by default
+--------------------------------------------------------------------------------
+  The owner, after the 0.3.15 session: "okok its getting better !!! now pls
+  increasr shoot honk zombie hear range to like 500m so it detects more or less all
+  arpund and remove the message fully 'The dead are cpming' after i shoot / dynamic
+  wave, and enable zombie regrow slso by default". Three changes:
+  * NOISE RADIUS 250 -> 500 m. A gunshot - and the horn - now carries up to 500 m
+    (slider max raised 300 -> 500), so a sound anywhere around you already draws the
+    dead - "more or less all around". The engine (180 m) and running (100 m) radii are
+    unchanged. NOTE: a saved Noise Radius in values.ini overrides the new default -
+    press RESET DEAD CITY SETTINGS once (or set the row to 500) to pick it up.
+  * THE "DEAD ARE COMING" MESSAGE IS GONE. Waves still spawn and still run at the
+    noise (gunshot / horn / engine / a spot), but the corner notify that announced
+    each wave was removed fully - waves are now silent.
+  * ZOMBIE REGROWTH STARTS ON (was opt-in). A cleared area now slowly gets new dead by
+    default: while nothing is known within 280 m of you, 1-3 fresh zombies form out of
+    sight on the ~100-150 m ring every 2 minutes. Switch the toggle off and the city
+    stays depleted wherever you cleared it, like before.
 
 --------------------------------------------------------------------------------
  WHAT IS NEW IN 0.3.15 (2026-12-20) - the ped-ownership leak, the proactive spawn throttle, noise-spawned waves
@@ -331,9 +351,8 @@ WORLD
                         is paused: spawns removed, world holds released, clock
                         and weather handed back, police response restored —
                         and the rest of the page hides until you switch it
-                        back on. Every feature below starts ON — night, fog
-                        and Zombie Regrowth excepted (the optional mood and
-                        the opt-in regrowth): flipping this on runs the full
+                        back on. Every feature below starts ON — night and fog
+                        excepted (the optional mood): flipping this on runs the full
                         dead city; switch features off to taste.
   Empty Streets ....... No traffic, no pedestrians, no police, NO FIRES. The random world
                         is held at zero every frame, and every 2 seconds the
@@ -590,13 +609,14 @@ ZOMBIES
                         starts a fresh city. Switch off and the dead are not remembered at all —
                         anything past 330 m is simply gone and never returns
                         (the living count is still topped up either way).
-  Zombie Regrowth .... (v2.4, default OFF) A cleared area slowly gets new
-                        dead: while nothing is known within 280 m of you, 1-3
-                        fresh zombies form out of sight on the ~100-150 m ring
-                        (100-150 m) every 2 minutes. With
-                        it off the city stays depleted wherever you cleared it
-                        until you move on (Zombie Memory) or shoot (Dynamic
-                        Waves).
+  Zombie Regrowth .... (v2.4; v0.3.16 default ON) A cleared area slowly
+                        gets new dead: while nothing is known within 280 m of
+                        you, 1-3 fresh zombies form out of sight on the
+                        ~100-150 m ring every 2 minutes. On by default - a
+                        cleared city slowly refills even if you never move on.
+                        Switch it off and the city stays depleted wherever you
+                        cleared it until you move on (Zombie Memory) or shoot
+                        (Dynamic Waves).
   Zombie Count ........ 5..200, default 150 — the cap on how many
                         zombies may be OUT AT ONCE. NOTE (0.3.14): the game
                         stops ONE script at the peds it owns (~120-148 on this
@@ -631,12 +651,14 @@ ZOMBIES
                         works. Within 5 m they notice you through anything.
                         Switch off to have them notice you by distance alone.
   Hear Shots .......... Gunshots you fire - and the HORN you sound in a
-                         vehicle (v3.3) - within earshot (default 250 m) draw
+                         vehicle (v3.3) - within earshot (default 500 m since v0.3.16) draw
                         nearby zombies: they stop wandering and run towards the
                         noise, then go back to wandering once they arrive or
                         the excitement dies down.
   Noise Radius ........ How far a gunshot - and the horn - carries (default
-                         250 m, the longest reach of the three noise radii).
+                         500 m since v0.3.16, 30-500 - the longest reach of
+                         the three noise radii; a sound anywhere around you
+                         already draws the dead).
   Engine Noise ........ Driving is noise (default ON): zombies within the
                         Engine Radius of your MOVING vehicle stop wandering
                         and run towards it, and keep chasing while you drive —
@@ -650,7 +672,7 @@ ZOMBIES
                          zombie within the Run Radius towards you — they keep
                          chasing while you run, like the engine. The engine
                          draws further (180 m), a gunshot and the horn furthest of all
-                         (250 m). Does not call waves.
+                         (500 m, v0.3.16). Does not call waves.
   Run Radius .......... How far the sound of your running carries (default
                          100 m, 10-150).
   Whistle Radius ...... The game's own whistle gesture, amplified: AIM WITH
@@ -666,8 +688,9 @@ ZOMBIES
                         wave: more zombies (default 8) spawn OUT OF SIGHT, 55
                         to 110 metres out, in knots of 1-7 per spot and about
                         half of them behind you, and run at the noise; up close
-                        they attack like the rest of the horde. A corner message
-                        announces each wave. Waves add on top of the wander
+                        they attack like the rest of the horde. Waves are SILENT
+                        since 0.3.16 (the corner message was removed). Waves add
+                        on top of the wander
                         count (hard cap 200 zombies) and work on their own:
                         with Wandering Zombies off, wave zombies still wander,
                         attack and are culled normally.
@@ -702,8 +725,8 @@ STATUS
   "Clear My Spawns" — deletes every car, traffic car, roadblock, zombie and
   body Dead City made, now.
   "Reset Dead City Settings" - factory reset of DEAD CITY ONLY: master
-  off, every feature switch on — night, fog and regrowth off, the optional
-  mood and the opt-in regrowth — and every setting (counts, radii, rates,
+  off, every feature switch on — night and fog off, the optional
+  mood — and every setting (counts, radii, rates,
   states, speeds) back to its default. It never touches Kerosene itself,
   other addons or your game saves.
 
@@ -712,14 +735,14 @@ STATUS
 --------------------------------------------------------------------------------
 * Enable Dead City (the master switch, v3.6: NOT saved) ALWAYS starts OFF at
   every game launch — you enable it manually each session; the feature
-  switches all start ON — night, fog and regrowth excepted, the optional
-  mood and the opt-in regrowth start OFF — so flipping the master on runs
+  switches all start ON — night and fog excepted, the optional
+  mood starts OFF — so flipping the master on runs
   the full dead city.
   Master off hands the game back but remembers your switches — switching
   back on restores exactly what you had. Kerosene's "Turn Everything Off"
   is the explicit reset: master off AND every feature switch off; the
   page's "Reset Dead City Settings" button factory-resets Dead City in
-  one click (master off, switches on — night, fog and regrowth off — all
+  one click (master off, switches on — night and fog off — all
   settings default).
   Sub-settings (counts, radii, states, fog type, wave size, wave cooldown,
   zombie spawn rates) are saved in
