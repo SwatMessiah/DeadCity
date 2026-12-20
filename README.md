@@ -15,15 +15,11 @@ horde that hears your running, your engine and your gunshots. The cars and the d
 > changelog entries keep the old `3.x` numbers of the same work — v3.8 = 0.3.8, v3.9 = 0.3.9.)*
 
 > ### 💾 SAVES — READ THIS FIRST
-> **DO NOT SAVE while the mod is enabled.** A save made inside the dead city keeps the dead city —
-> the zombies, the abandoned cars, the empty streets — permanently baked into that save file.
+> **DO NOT SAVE while the mod is enabled** — the dead city gets baked into that save permanently.
 >
-> **Want to play normally again? Disable the mod, then restart the game and LOAD your last save**
-> (the one you made *before* enabling). That is the instant and reliable way back to a normal city.
->
-> - Save a slot **before** you enable, and never overwrite it while the mod is on.
-> - After disabling, the mod hands the world back, but the game's own traffic and pedestrians reseed
->   on their own schedule — slow after a long session. **Loading your last save is instant.**
+> **Recommended after disabling, to continue playing normally:**
+> **disable the mod → restart GTA VI → LOAD the save you made BEFORE enabling this mod**
+> (not the autosave) — to be sure everything is back to normal.
 
 ---
 
