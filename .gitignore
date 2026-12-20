@@ -24,3 +24,8 @@ output/*
 # Runtime files that can appear next to a test build
 DeadCity.ini
 *.log
+
+# Any DLL dropped beside the source (e.g. a local ViceHook.dll for testing the
+# standalone) — the repo is source-only; the build links ViceHook.lib generated
+# from sdk/vicehook/ViceHook.def, never a prebuilt DLL.
+*.dll

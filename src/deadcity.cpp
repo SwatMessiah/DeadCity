@@ -13,6 +13,33 @@
 // switching Parked Cars, Abandoned Traffic, Police Roadblocks, Wandering Zombies or Dynamic Waves
 // on turns Empty Streets on automatically, so no live drivers or pedestrians share the streets.
 //
+// v0.3.17: the vehicle-ownership budget + the landing overlap check + the wider bands (owner, 0.3.16
+// session: "when dead city is enabled loading a game crashed again check the logs, and some cars
+// sometimes spawn inside cars glitching them, add a check befor spawn. and incrrase the range little
+// bit so roadblocks and cars spawn further away and never like 10m in front, BUT WITH EXCEPTION FOR
+// INITIAL ENABLE THERE THEY CAN SPAWN CLOSE"). (1) THE VEHICLE BUDGET: the 0.3.16 log caught the
+// vehicle twin of the 0.3.15 ped leak — "spawnVehicle: refused: this script already owns 98/100
+// vehicles, the most the game lets one script own" (ViceHook's SDK documents the stop at ~98). Parked
+// (100) + traffic (150) + roadblock cars + ADOPTED cars (mission entities) + recalls all compete for
+// the one script's allowance; past it every create is refused, the sync fallbacks burn 300 frames per
+// refusal, and the refusals were counted as MODEL failures ("vehicle recall: spawnVehicle refused
+// asterope2 (blacklisted)"). ownedVehicles() now mirrors ownedPeds(): every car the script holds +
+// vehicle creates in flight stays at or below kVehOwnBudget (90), and a refusal near the budget is
+// the game's cap, not the model's. (2) THE LANDING OVERLAP CHECK: the issue-time spotFree only knows
+// Dead City's own entities — the game's own cars (unadopted parked, released adopted) and anything
+// that moved onto a reserved spot while a create streamed are invisible to it, and a car that lands
+// inside another bursts them apart. Every landed VEHICLE is now checked against the game's real
+// nearby list: another vehicle within kSpotGap means the landing goes (fresh cars re-issue, recalls
+// go back to the record list). The traffic lane offset is re-checked after the 2 m shift too (two
+// cars on adjacent nodes can lean into each other). (3) THE BANDS: parked 150..200 -> 180..230,
+// traffic inner 120 -> 150, roadblocks 150..200 -> 180..230 (owner: "spawn further away"), and the
+// runway guard now SPARES the enable prefill (owner: "EXCEPTION FOR INITIAL ENABLE THERE THEY CAN
+// SPAWN CLOSE"). (4) CRASH HARDENING: the 0.3.16 crash (0x80000003, same game-script assert as
+// 0.3.10/0.3.11, no load transition in the log — normal driving, right after the ownership-refusal
+// storm) gets a second transition signal: the player ped itself. A save/load tears the world down
+// BEFORE the loading screen appears (the v0.3.13 mechanism), so the loading-screen probe can miss
+// the window; during teardown the player ped is gone and Dead City goes silent for the frame.
+//
 // v0.3.16: the owner's tuning pass (0.3.15 session: "okok its getting better !!! now pls increasr shoot
 // honk zombie hear range to like 500m so it detects more or less all arpund and remove the message
 // fully 'The dead are cpming' after i shoot / dynamic wave, and enable zombie regrow slso by default").
@@ -73,7 +100,7 @@
 // form in a ~120 deg cone around the way he is facing (ringAngle), so the city stocks up AHEAD as he
 // drives into it; the other 40% stays uniform and the enable prefill is still all-around.
 //
-// v2.5: the cars belong to places too. Fresh vehicles spawn 150..200 m out — never at your feet,
+// v2.5: the cars belong to places too. Fresh vehicles spawn out of view (180..230 m since v0.3.17; was 150..200) — never at your feet,
 // so none pops into view when the camera turns — and anything culled for distance is remembered
 // (spot, heading, model, damage, burst tyre, open door, and every roadblock prop) and restored
 // exactly where it stood on the way back (Vehicle Memory, the zombie memory's recipe applied to
@@ -294,7 +321,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.16";
+const char kDeadCityVersion[] = "0.3.17";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -551,7 +578,7 @@ bool spawnThrottled() { return g_tNow < g_spawnBackoffUntil; }
 // with cars/zombies roadblock etc"). So the first stretch after Enable runs in prefill mode: every
 // spawn band starts CLOSE (25..40 m) and reaches the configured radius, so the dead city is around you
 // immediately. When the counts are met, or after kPrefillSec, prefill ends and the bands go back to the
-// no-pop-in steady ones (150..200 m traffic/parked/roadblocks, 100..150 m zombies) — the rule that
+// no-pop-in steady ones (180..230 m parked/roadblocks, 150+ m traffic, 100..150 m zombies; v0.3.17) — the rule that
 // keeps a car from appearing in front of the camera while driving (item 30) stays exactly as it was
 // for everything that happens later.
 // v0.3.9: 20 -> 120 s. The async create pipeline fills far faster than the old synchronous spawns,
@@ -971,6 +998,17 @@ const int kZomHardCap = 200;
 // stop and the ~123 crash against any residual estimate gap (a corpse pruned out of the list, a ped the
 // game deleted under us between passes) while still being far beyond leonida's 16 / Kerosene's 40.
 const int kPedOwnBudget = 96;
+// v0.3.17: the same per-script ceiling on the VEHICLE side (owner's 2026-12-20 17:22 log: "spawnVehicle:
+// refused: this script already owns 98/100 vehicles, the most the game lets one script own" — the vehicle
+// twin of the ped leak above; ViceHook's SDK documents the stop at ~98 owned vehicles). Parked (100) +
+// traffic (150) + roadblock cars + ADOPTED cars (they are mission entities too) + recalls all compete for
+// the one script's ~98-vehicle allowance; past it every create is refused, the sync fallbacks burn 300
+// frames per refusal, and the refusals were counted as MODEL failures ("vehicle recall: spawnVehicle
+// refused asterope2 (blacklisted)"). Dead City now keeps its TOTAL owned vehicles — every car it holds +
+// vehicle creates in flight — at or below this budget. The Car/Traffic Count settings still cap their own
+// kinds; this caps what the one script may own in total (the status can read "90 of 100" — the game's
+// limit, exactly like the zombie budget's "96 of 150").
+const int kVehOwnBudget = 90;
 // ---------------------------------------------------------------- zombie memory (v2.4)
 // The dead belong to places, not to the player (owner, 2026-12-17): "track / store the last
 // position + model of each zombie that's too far away -> disable it, and if the player comes
@@ -1023,7 +1061,7 @@ int g_carsAlive = 0, g_trafAlive = 0, g_blocksAlive = 0, g_zomsAlive = 0, g_zoms
 
 // ---------------------------------------------------------------- vehicle memory (v2.5)
 // The cars belong to places too (owner, 2026-12-18 — "cars pop in when I rotate the camera"):
-// every fresh vehicle spawns 150..200 m out, never at your feet, and anything culled for distance
+// every fresh vehicle spawns 180..230 m out (traffic 150+; v0.3.17), never at your feet, and anything culled for distance
 // is disabled into a record — its spot, heading, model, damage state, burst tyre, open door, and
 // for roadblocks every prop's spot and model — then restored EXACTLY where it stood when the
 // player comes back within kVehWakeR, out of sight if possible. The zombie memory's recipe
@@ -1963,7 +2001,7 @@ float ringAngle() {
 
 // Placement: prefer the exact spot of a nearby driverless ambient car (real street positions, real
 // heading); otherwise a real road spot in the NO-POP-IN BAND (owner, 2026-12-18: fresh cars
-// form 150..200 m out, never at your feet, so turning the camera never catches one appearing) —
+// form out of view, never at your feet, so turning the camera never catches one appearing; the band is 180..230 m since v0.3.17) —
 // narrowed to fit inside the Car Radius keep zone when that is set small. The raw ground-snapped
 // fallback (leonida's pattern) is kept for road-less areas but refuses submerged spots: the old
 // version put cars on the sea surface wherever a coastal ring point had ocean under it.
@@ -1996,14 +2034,17 @@ bool placeCar(Vector3& pos, float& heading, Vehicle& replace) {
         replace = v;
         return true;
     }
-    // The band: 150..200 m by default; with a small Car Radius the far cull distance shrinks with
-    // it, so the band narrows to stay inside the zone the cars are kept in (never culled on sight).
-    float bandHi = fminf(200.f, (float)g_carRadius * 2.0f);
-    float bandLo = fminf(150.f, bandHi * 0.75f);
+    // The band: 180..230 m by default (v0.3.17: was 150..200 — owner: "increase the range little bit
+    // so roadblocks and cars spawn further away"); with a small Car Radius the far cull distance
+    // shrinks with it, so the band narrows to stay inside the zone the cars are kept in (never culled
+    // on sight).
+    float bandHi = fminf(230.f, (float)g_carRadius * 2.0f);
+    float bandLo = fminf(180.f, bandHi * 0.75f);
     // v3.8 (owner: "when i enable it it should PREFILL the area around the player with cars"): for
     // the first stretch after Enable the band is the WHOLE configured radius from 25 m out, so the
     // parked cars are laid around you immediately instead of in a ring 150 m away. Afterwards the
-    // no-pop-in band (150..200 m) is back exactly as before (item 30).
+    // no-pop-in band (180..230 m) is back exactly as before (item 30). The prefill exception is the
+    // owner's (v0.3.17: "BUT WITH EXCEPTION FOR INITIAL ENABLE THERE THEY CAN SPAWN CLOSE").
     if (g_prefill) { bandHi = (float)g_carRadius; bandLo = 25.f; }
     // Pass 1 — a real road node in the band (the owner's "on a real road if possible"): roadSpot
     // probes the road network, so the car stands on a street with a lane heading, never on a pier,
@@ -2286,6 +2327,19 @@ int pendingZoms() {
     int n = 0;
     for (const Pending& p : g_pending)
         if (p.kind == CK_ZOM_FRESH || p.kind == CK_ZOM_WAVE || p.kind == CK_ZOM_RECALL) ++n;
+    return n;
+}
+// v0.3.17: the vehicles this script currently OWNS — every car it holds (parked incl. the adopted ones,
+// traffic, roadblock cars) + vehicle creates still in flight (they become owned the moment they land,
+// exactly like the ped side). Mirrors ownedPeds() (v0.3.14); every vehicle spawn path keeps this at or
+// below kVehOwnBudget. Pure list arithmetic (no natives) — safe on the hot path.
+int ownedVehicles() {
+    int n = (int)g_cars.size() + (int)g_traf.size();
+    for (const Block& b : g_blocks)
+        if (exists(b.car)) ++n;
+    for (const Pending& p : g_pending)
+        if (p.kind == CK_CAR_FRESH || p.kind == CK_TRAF_FRESH || p.kind == CK_BLK_FRESH_CAR ||
+            p.kind == CK_VEH_RECALL || p.kind == CK_BLK_RECALL_CAR) ++n;
     return n;
 }
 // v0.3.10: the in-flight cap counts ACTIVE creates only. A create still running past kLateSec goes on
@@ -2676,7 +2730,15 @@ void collectCreates() {
             // owned (it was refused), so ownedPeds() is the accurate current count.
             const bool pedCap = (p.kind == CK_ZOM_FRESH || p.kind == CK_ZOM_WAVE || p.kind == CK_ZOM_RECALL)
                                 && ownedPeds() >= kPedOwnBudget - 8;
-            if (p.model && !pedCap) noteFail(failsOf(p), p.model->name, kindName(p.kind));
+            // v0.3.17: the vehicle twin — a refusal while the script is at/near its vehicle-ownership
+            // budget is the GAME'S cap, not the model's (the 0.3.16 log blacklisted a recalled model
+            // this way: "vehicle recall: spawnVehicle refused asterope2 (blacklisted)" right after
+            // "this script already owns 100 vehicles"). This create was just erased from g_pending and
+            // was never owned (it was refused), so ownedVehicles() is the accurate current count.
+            const bool vehCap = (p.kind == CK_CAR_FRESH || p.kind == CK_TRAF_FRESH || p.kind == CK_BLK_FRESH_CAR ||
+                                 p.kind == CK_VEH_RECALL || p.kind == CK_BLK_RECALL_CAR)
+                                && ownedVehicles() >= kVehOwnBudget - 8;
+            if (p.model && !pedCap && !vehCap) noteFail(failsOf(p), p.model->name, kindName(p.kind));
             // The memories come back: a refused recall re-inserts its record for a later pass. The
             // spawn sites consumed the record at ISSUE time (exactly like the old synchronous code
             // consumed it on success); a refusal is the only path that puts it back. A roadblock's
@@ -2694,11 +2756,38 @@ void collectCreates() {
         // 25 m); at 30 m/s he needs ~70 m to see and avoid it. Anything landing inside that is deleted —
         // the batch re-issues later. Fresh parked/traffic only: a recall lands where the player drove
         // back to (that is the whole memory), and roadblocks keep their own spot logic.
-        if (p.kind == CK_CAR_FRESH || p.kind == CK_TRAF_FRESH) {
+        // v0.3.17 (owner: "never like 10m in front, BUT WITH EXCEPTION FOR INITIAL ENABLE THERE THEY
+        // CAN SPAWN CLOSE"): the runway guard now SPARES the enable prefill — close spawns there are
+        // the whole point (the prefill fills the block around the player from 25 m out).
+        if (!g_prefill && (p.kind == CK_CAR_FRESH || p.kind == CK_TRAF_FRESH)) {
             const Ped pp = me();
             if (exists(pp) && dist(coords(pp), coords(ent)) < 8.f + g_playerSpeed * 2.f) {
                 deleteEntity(ent);  // the pin was released above (done-task), so deleting is safe; the
                                     // spot cache frees the reserved spot on its next rebuild
+                continue;
+            }
+        }
+        // v0.3.17: landing-time overlap check (owner: "some cars sometimes spawn inside cars glitching
+        // them, add a check befor spawn"). The issue-time spotFree only knows Dead City's own entities
+        // and the spot cache — the game's own cars (unadopted parked, released adopted) and anything
+        // that moved onto the reserved spot while the create streamed are invisible to it, and a car
+        // that lands inside another one bursts them apart (the physics solver). Every landed VEHICLE
+        // is now checked against the game's real nearby list: another vehicle within kSpotGap of the
+        // landing point (other than the one that just landed) means the landing goes — fresh cars are
+        // deleted (the batch re-issues), a parked/traffic recall goes back to the record list. Props
+        // and zombies are not checked (the owner asked about cars; a prop brushing a car is cosmetic).
+        if (p.kind == CK_CAR_FRESH || p.kind == CK_TRAF_FRESH || p.kind == CK_BLK_FRESH_CAR ||
+            p.kind == CK_VEH_RECALL || p.kind == CK_BLK_RECALL_CAR) {
+            const Vector3 lc = coords(ent);
+            bool overlap = false;
+            for (const Entity& o : nearPoint(lc, kSpotGap, false, true).vehs)
+                if ((o.a != ent.a || o.b != ent.b) && exists(o) && dist(coords(o), lc) < kSpotGap) {
+                    overlap = true;
+                    break;
+                }
+            if (overlap) {
+                deleteEntity(ent);  // the pin was released above (done-task), so deleting is safe
+                if (p.kind == CK_VEH_RECALL) g_vrecs.push_back(p.vrec);  // the memory comes back for a later pass
                 continue;
             }
         }
@@ -2736,6 +2825,7 @@ void spawnCarBatch(int budget) {
         if (!g_masterOn) return;  // v3.1: paused mid-batch — stop, do not leave stragglers behind
         const Ped p = me();
         if (!exists(p)) return;
+        if (ownedVehicles() >= kVehOwnBudget) break;  // v0.3.17: the per-script vehicle-ownership budget (the game refuses past ~98)
         const bool wantPolice = g_policeCars && g_policeRarity > 1 && (int)(rnd() % (uint32_t)g_policeRarity) == 0;
         Model* ok[64];
         Model* m = wantPolice ? pickFrom(g_police, sizeof g_police / sizeof g_police[0], ok, 64)
@@ -2770,7 +2860,9 @@ void spawnCarBatch(int budget) {
         }
         Vehicle out{};
         if (!spawnVehicleT(m->key, pos, heading, &out)) {
-            if (!g_spawnStalled && ++m->fails == 3) queueMsg(KEROSENE_LOG_INFO, "spawnVehicle refused %s (blacklisted)", m->name);
+            // v0.3.17: a refusal near the ownership budget is the GAME'S cap, not the model's (the ped
+            // side's rule, v0.3.14) — only count it when there was room to own one more.
+            if (!g_spawnStalled && ownedVehicles() < kVehOwnBudget - 8 && ++m->fails == 3) queueMsg(KEROSENE_LOG_INFO, "spawnVehicle refused %s (blacklisted)", m->name);
             continue;
         }
         keepCar(out);
@@ -2799,15 +2891,16 @@ void spawnCarBatch(int budget) {
 // any physics object. The engine is off (abandoned, not driving) and the Car State setting dresses
 // them like the parked cars. Distant cars are recycled by the tick so the streets near the player
 // stay stocked; the player's own vehicle is never touched.
-// The spawn band (owner, 2026-12-18): fresh traffic forms 150..200 m out — never at your feet, so
+// The spawn band (owner, 2026-12-18): fresh traffic forms from 150 m out (v0.3.17: the inner edge is 150, was 120 in 0.3.13) — never at your feet, so
 // turning the camera never catches a car appearing — and stays well inside the 300 m cull radius.
 // v2.9: the outer edge is the Traffic Range setting (Tight 180 / Normal 200 / Wide 260 m); the
-// inner edge stays low enough that nothing pops in at your feet whatever the range (v0.3.13: 120 m).
+// inner edge stays low enough that nothing pops in at your feet whatever the range.
 // v3.8: during the enable prefill the inner edge drops to 25 m, so the streets around you fill with
-// wrecked cars right away; the moment prefill ends the 150 m no-pop-in edge is back.
-float trafBandLo() { return g_prefill ? 25.f : 120.f; }  // v0.3.13: steady inner edge 150 -> 120 (owner:
-                                                         // "it should SPAWN 100M AWAY") — closer also means
-                                                         // the car models actually stream while driving
+// wrecked cars right away; the moment prefill ends the no-pop-in edge is back.
+// v0.3.17: steady inner edge 120 -> 150 (owner: "increase the range little bit so roadblocks and cars
+// spawn further away and never like 10m in front, BUT WITH EXCEPTION FOR INITIAL ENABLE THERE THEY CAN
+// SPAWN CLOSE") — the prefill exception (25 m) is unchanged.
+float trafBandLo() { return g_prefill ? 25.f : 150.f; }  // v0.3.17: steady inner edge 120 -> 150
 float trafBandHi() { return g_trafficRange == 0 ? 180.f : (g_trafficRange == 2 ? 260.f : 200.f); }
 // v3.3: how far off the road's centreline a traffic car stands — into the lane to the RIGHT of its
 // own direction of travel (right-hand traffic keeps right). The road node is the centreline (the
@@ -2901,6 +2994,7 @@ void spawnTrafficBatch(int budget) {
         if (!g_masterOn) return;  // v3.1: paused mid-batch
         const Ped p = me();
         if (!exists(p)) return;
+        if (ownedVehicles() >= kVehOwnBudget) break;  // v0.3.17: the per-script vehicle-ownership budget (the game refuses past ~98)
         Model* ok[64];
         Model* m = pickFrom(g_civilians, sizeof g_civilians / sizeof g_civilians[0], ok, 64);
         if (!m) {
@@ -2923,6 +3017,11 @@ void spawnTrafficBatch(int budget) {
         pos.x += cosf(heading) * kLaneOff;
         pos.y += sinf(heading) * kLaneOff;
         heading += rndF(-0.18f, 0.18f);  // a small wobble off the lane: abandoned, not parked in formation
+        // v0.3.17: the lane offset moved the car 2 m off the node roadSpot just checked — two cars on
+        // adjacent nodes (3.5 m apart minimum) can end up INSIDE each other after the offset when
+        // their lanes lean toward each other (opposite directions). Re-check the offset spot; a
+        // blocked one is skipped, like any other placement miss.
+        if (!spotFree(pos, kSpotGap)) continue;
         // v0.3.9: async issue (see spawnCarBatch) — the collector adopts the car when it lands.
         if (createPipeOk()) {
             if (createCapFull()) break;
@@ -2938,7 +3037,8 @@ void spawnTrafficBatch(int budget) {
         }
         Vehicle out{};
         if (!spawnVehicleT(m->key, pos, heading, &out)) {
-            if (!g_spawnStalled && ++m->fails == 3) queueMsg(KEROSENE_LOG_INFO, "traffic: spawnVehicle refused %s (blacklisted)", m->name);
+            // v0.3.17: a refusal near the ownership budget is the GAME'S cap, not the model's (v0.3.14 rule).
+            if (!g_spawnStalled && ownedVehicles() < kVehOwnBudget - 8 && ++m->fails == 3) queueMsg(KEROSENE_LOG_INFO, "traffic: spawnVehicle refused %s (blacklisted)", m->name);
             continue;
         }
         keepCar(out);  // engine off: abandoned, not driving — full physics, it just never moves itself
@@ -2997,7 +3097,9 @@ void trafficPass() {
 // would tip barriers over — the row spans the road instead. The Car State setting and the 15 %
 // open-door rule dress the roadblock cars like every other spawned car. Distant roadblocks are
 // recycled.
-const float kBlockSpawnLo = 150.f, kBlockSpawnHi = 200.f;  // the spawn band (owner, 2026-12-18: out of view)
+// the spawn band (owner, 2026-12-18: out of view; v0.3.17: 150..200 -> 180..230, "spawn further away" —
+// the enable prefill keeps its close 40..140 m band, the owner's explicit exception).
+const float kBlockSpawnLo = 180.f, kBlockSpawnHi = 230.f;
 const int kBlockMax = 12;                                 // hard cap, like the other spawners
 // v3.3 (owner: "sometimes the car is placed on the concrte barrier/barrels and jump when i come
 // close"): how far the police car stands off the barrier line. At 3 m a large military vehicle
@@ -3041,6 +3143,10 @@ void spawnBlockBatch(int budget) {
         if (!g_masterOn) return;  // v3.1: paused mid-batch
         const Ped p = me();
         if (!exists(p)) return;
+        // v0.3.17: the per-script vehicle-ownership budget — a roadblock's car is a vehicle create the
+        // game refuses past ~98 owned, so while at the budget build nothing (a car-less barrier row is
+        // not worth a block slot). The in-flight roadblock cars already count via g_pending.
+        if (ownedVehicles() >= kVehOwnBudget) break;
         const Vector3 c = coords(p);
         Vector3 pos{};
         float heading = 0.f;
@@ -3122,7 +3228,7 @@ void spawnBlockBatch(int budget) {
                         g_blocks[bi].burstTyre = burstTyre;
                         g_blocks[bi].openDoor = openRandomDoor(out);  // the 15 % open-door rule covers every spawned car
                         spotPush(cp, false, btag);
-                    } else if (!g_spawnStalled && ++m->fails == 3) {
+                    } else if (!g_spawnStalled && ownedVehicles() < kVehOwnBudget - 8 && ++m->fails == 3) {
                         queueMsg(KEROSENE_LOG_INFO, "roadblock: spawnVehicle refused %s (blacklisted)", m->name);
                     }
                 }
@@ -3137,7 +3243,7 @@ void spawnBlockBatch(int budget) {
                 g_blocks[bi].burstTyre = burstTyre;
                 g_blocks[bi].openDoor = openRandomDoor(out);  // the 15 % open-door rule covers every spawned car
                 spotPush(cp, false, btag);           // v3.8: the next probe in this batch must see it
-            } else if (!g_spawnStalled && ++m->fails == 3) {
+            } else if (!g_spawnStalled && ownedVehicles() < kVehOwnBudget - 8 && ++m->fails == 3) {
                 queueMsg(KEROSENE_LOG_INFO, "roadblock: spawnVehicle refused %s (blacklisted)", m->name);
             }
         }
@@ -3289,7 +3395,7 @@ bool recallBlock(const VRec& r) {
             b.burstTyre = r.burstTyre;
             b.openDoor = r.openDoor;
             any = true;
-        } else if (!g_spawnStalled && ++r.m->fails == 3) {
+        } else if (!g_spawnStalled && ownedVehicles() < kVehOwnBudget - 8 && ++r.m->fails == 3) {
             queueMsg(KEROSENE_LOG_INFO, "roadblock recall: spawnVehicle refused %s (blacklisted)", r.m->name);
         }
     }
@@ -3316,7 +3422,8 @@ bool recallCar(const VRec& r) {
     // car settled, so the lift only means it falls back into the same spot, never clipping it.
     const Vector3 at{r.pos.x, r.pos.y, surfaceZ(r.pos.x, r.pos.y, r.pos.z)};
     if (!spawnVehicleT(r.m->key, at, r.heading, &out)) {
-        if (!g_spawnStalled && ++r.m->fails == 3)
+        // v0.3.17: a refusal near the ownership budget is the GAME'S cap, not the model's (v0.3.14 rule)
+        if (!g_spawnStalled && ownedVehicles() < kVehOwnBudget - 8 && ++r.m->fails == 3)
             queueMsg(KEROSENE_LOG_INFO, "vehicle recall: spawnVehicle refused %s (blacklisted)", r.m->name);
         return false;
     }
@@ -4217,6 +4324,10 @@ void vehRecallBatch(int budget) {
             if (!g_blocksOn) { ++i; continue; }
             if ((int)g_blocks.size() >= g_blockCount || (int)g_blocks.size() >= kBlockMax) { ++i; continue; }
         }
+        // v0.3.17: the per-script vehicle-ownership budget — a recall that would push past it waits (the
+        // record is NOT consumed; the next pass retries once there is room). In-flight recalls already
+        // count via g_pending, so this throttles naturally as the batch issues.
+        if (ownedVehicles() >= kVehOwnBudget) { ++i; continue; }
         // The bounded out-of-sight gate (v2.5, same rule as the zombie recall): close + fresh
         // waits for a blocked line; older or farther re-enables now.
         if (d <= kVehPopR && g_tNow - r.sleptAt < kRecWaitMax && pointSeen(c, r.pos)) { ++i; continue; }
@@ -4400,7 +4511,7 @@ void managerPass() {
     const bool busy = jobBusy();
     const int aliveNow = aliveZoms();  // one count per tick, reused by the prefill check and the jobs
     // The enable prefill ends when the city is filled up, or when its window is over: from then on the
-    // steady no-pop-in bands (150..200 m cars/traffic, 100..150 m zombies) are back, so driving never
+    // steady no-pop-in bands (180..230 m parked/roadblocks, 150+ m traffic, 100..150 m zombies; v0.3.17) are back, so driving never
     // catches a car appearing in front of the camera.
     if (g_prefill) {
         // v0.3.9: the in-flight creates count toward "done" exactly like landed entities — the
@@ -4829,7 +4940,7 @@ void applyAll() {
     // cars/zombies roadblock etc"): the first stretch of spawns after Enable works close in — cars
     // and traffic from 25 m out to the configured radius, roadblocks 40..140 m, the dead across the
     // whole 30..250 m neighbourhood. managerPass ends the phase when the counts are met or after
-    // kPrefillSec; the steady no-pop-in bands (150..200 / 100..150 m) then apply again, so driving
+    // kPrefillSec; the steady no-pop-in bands (180..230 parked/roadblocks, 150+ traffic, 100..150 zombies; v0.3.17) then apply again, so driving
     // never catches a car appearing in front of the camera. v0.3.12: the prefill waits for a deferred
     // reset to finish (the tick calls prefillStart when the reset completes).
     if (!g_resetPending) prefillStart();
@@ -5173,6 +5284,8 @@ void txtWorld(void*, char* out, uint32_t cap) {
 // v0.3.10: a save/load (or scene-streaming) transition is in progress. While it is, Dead City calls NO
 // game natives at all — see the gate in deadCityTick below.
 bool g_loading = false;
+// v0.3.17: the player ped is gone (world teardown) — the second transition signal, see the tick gate.
+bool g_pedGone = false;
 
 void deadCityTick(double dt) {
     g_tNow += dt;
@@ -5193,14 +5306,27 @@ void deadCityTick(double dt) {
     g_loading = DLC::GET_IS_LOADING_SCREEN_ACTIVE() || STREAMING::IS_LOAD_SCENE_ACTIVE();
     if (g_loading && !wasLoading)
         dcLog(KEROSENE_LOG_INFO, "Dead City: load/transition detected - going silent until the world settles");
+    // v0.3.17 — the player ped is the SECOND transition signal. A save/load tears the world down BEFORE
+    // the loading screen appears (the v0.3.13 race), so the probe above can miss the window and Dead
+    // City's natives fire into a dying world — the 0x80000003 assert in game script code the owner hit on
+    // 0.3.16 with NO load line in the log (the crash landed mid-drive, right after the world was already
+    // being torn down for the load). During teardown the player ped is gone; while it is, the world is not
+    // settled, so Dead City goes silent for the frame. g_tNow still advances above, so no timer pile-up
+    // fires when it settles. exists(me()) is the same proven-safe pattern every spawn batch uses.
+    const bool pedGone = !exists(me());
+    if (pedGone != g_pedGone) {
+        g_pedGone = pedGone;
+        if (pedGone) dcLog(KEROSENE_LOG_INFO, "Dead City: player ped gone - world not settled, going silent");
+    }
     drainMsgs();
     // v0.3.10 — the enable -> disable -> LOAD crash fix. The owner's controlled test: DeadCity enabled
     // then disabled then LOAD crashes (0x80000003 in game script code), Kerosene-alone loads fine. The
     // 20 s restore window (restorePass) and the create collector were firing world natives while the
     // game tore the world down to load the save. While a load is in progress Dead City goes completely
-    // silent; everything resumes on the first settled frame. g_tNow still advances above, so no timer
-    // pile-up fires the moment the load clears.
-    if (g_loading) return;
+    // silent; everything resumes on the first settled frame. v0.3.17 adds the player-ped signal to the
+    // same gate (a teardown that starts before the loading screen appears). g_tNow still advances above,
+    // so no timer pile-up fires the moment the load clears.
+    if (g_loading || pedGone) return;
     clearWantPass();  // v3.8: apply any clear the menu asked for, once no spawn job is in flight
     // v0.3.9: the async create pipeline's collector runs on the UI fiber and MUST NOT WAIT — it adopts
     // or deletes finished creates inline (the one WAIT-heavy step, the police preset, is deferred to a

@@ -9,7 +9,7 @@ horde that hears your running, your engine and your gunshots. The cars and the d
 > An early mod on a young modding scene. It works — but **expect bugs**: crashes, missing models,
 > odd spawns. Test it, report what breaks, enjoy the apocalypse.
 >
-> **Version 0.3.16** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
+> **Version 0.3.17** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
 > **Vodka (0.7.7 → 0.8.1)** and **Larp**. Prebuilt binaries: the **Releases** page of this repo.
 > *(Numbering: the mod is pre-1.0. The version markers in the source comments and the older
 > changelog entries keep the old `3.x` numbers of the same work — v3.8 = 0.3.8, v3.9 = 0.3.9.)*
@@ -57,8 +57,9 @@ where they are).
   and zombies **at once** (its own async spawn pipeline keeps up to a dozen creates in flight instead of
   building one every few seconds), so the neighbourhood is populated within seconds. Every spawn band
   works close at first (cars and traffic from 25 m out, roadblocks from 40 m, the dead across 30..250
-  m); once the counts are met the no-pop-in bands come back (cars/traffic 120..200 m, zombies 100..150
-  m) so nothing appears in front of the camera while you drive.
+  m); once the counts are met the no-pop-in bands come back (parked cars and roadblocks 180..230 m,
+  traffic from 150 m out, zombies 100..150 m) so nothing appears in front of the camera while you drive.
+  A car that would land on top of another one is dropped at the last moment instead (0.3.17).
 - **The city stocks up ahead of you as you drive.** Once the enable fill is done, fresh spawns form on
   the far rings — and about six spawns in ten form in a cone **in the direction you are facing**, so the
   wrecks and the dead gather in your path instead of only behind you. The rest stay uniform, and the
@@ -93,6 +94,8 @@ Every feature has its own switch and every number its own setting — explained 
 in-game menu. Key defaults: Parked Car Count 100 · Abandoned Traffic Count 150 · Zombie Count 150
 (setting cap 200, but the game's per-script ped limit holds the horde near **96** — see Known bugs) ·
 Car Radius 200 m · noise radii 500 / 180 / 100 m (shot+horn / engine / run) · waves of 8 every 20 s ·
+the game's per-script **vehicle** limit (~98) likewise holds the total owned cars near **90** across all
+kinds combined (0.3.17 — see Known bugs) ·
 zombie mix 50 / 50 / 5 (male / female / fat — relative weights, normalised internally to 100%, so any
 values you type work) · Zombie Regrowth on (0.3.16: a cleared area slowly gets new dead).
 **After a mod update:** saved values override new defaults — press **Reset Dead City Settings** once
@@ -114,6 +117,18 @@ to pick the new ones up.
   ~40 low, the game hit its real cap anyway, and the refusal cascade drained the horde to **0** — the
   "no zombies when I drive away" bug. Culled and sleeping peds are now actually deleted (the memory
   respawns a fresh ped at the recorded spot), so the estimate and the game agree.
+- **The cars are capped by the game too.** The same per-script ownership limit exists on the vehicle
+  side (~98 documented; the owner's 0.3.16 log caught the refusal at "this script already owns 100
+  vehicles"). Parked + traffic + roadblock cars + the adopted parked cars + recalls all compete for one
+  script's allowance, so 0.3.17 keeps the **total** owned vehicles at or below **90** across all kinds
+  combined — a status of *90 of 100* is the game's ceiling, not a bug. Past it the mod stops issuing
+  car creates instead of burning 300-frame timeouts per refusal, and a refusal near the budget is no
+  longer misread as a bad model (0.3.16 blacklisted a recalled car this way).
+- **Cars no longer land inside each other.** A car that would overlap another vehicle at the moment it
+  lands is dropped (and its memory kept for a later pass) instead of bursting the two apart through the
+  physics solver — 0.3.17. The spawn-time spacing check only knew the mod's own cars; this last-moment
+  check also sees the game's own parked cars and anything that moved onto a reserved spot while the
+  create streamed.
 - **Memories are session-only** — a game restart starts a fresh city.
 - **The game's spawn system can still stall under heavy load.** 0.3.9 replaced the old one-at-a-time
   spawning with an async pipeline that fires many creates at once and reaps each one as it finishes,
@@ -144,7 +159,10 @@ to pick the new ones up.
   tasks that never complete, so the world never settled. The 0.3.15 proactive throttle (above) keeps
   that pile of stalled creates small, and the mod issues nothing new during a load. If a load still
   hangs, report it with `ViceHook.log` — the remaining suspect is how ViceHook pins those create tasks
-  across a world teardown, which is outside this mod.
+  across a world teardown, which is outside this mod. **0.3.17** adds a second transition signal: the
+  player ped itself. A save/load tears the world down *before* the loading screen appears, so the
+  loading-screen probe can miss that window; while the player ped is gone the mod now goes silent for
+  the frame too (`Dead City: player ped gone` in the log).
 - **Rare pop-in** when a distant memory re-enables in view (a deliberate trade-off).
 - **The whistle needs a pad** (aim + Y/triangle); no keyboard fallback.
 - **Overlaps Kerosene's own options** (density / weather): running both is harmless but redundant.
@@ -167,7 +185,9 @@ Open `ViceHook.log` (next to `ViceHook.dll`) first — it says what loaded and w
 | Abandoned traffic stuck at "0 of N" | The log's `traffic: … alive + … in flight of N (cap …)` line says why: if the cap is full the spawns are waiting on a drowned create system — 0.3.10 stopped stalled creates from blocking the others, 0.3.11 drains stalls after 75 s, and 0.3.13 throttles a drowning system to a trickle instead of stopping, so this self-heals now. If the cap has room, the blocker is placement or the model table. Report the log. |
 | Zombies stop near 96 even with Zombie Count 150 | Not a bug — the game's per-script ped-ownership limit (0.3.14, margin raised in 0.3.15). One script cannot own more than ~120-148 peds, so the mod caps its total owned peds at 96 to stay clear of the crashes that limit caused. See Known bugs. |
 | World empty after disabling | **Load your last save** — the instant and reliable way back (safe since 0.3.10, and since 0.3.13 the mod stays fully inert while disabled). Driving a little and waiting ~20 s also works but relies on the game's own reseeding, which is slower. |
-| Crash on *enable → disable → load* | Fixed in 0.3.10 (the mod goes silent during any load/transition, `Dead City: load/transition detected` in the log) and hardened in 0.3.13 (a disabled-and-idle mod calls zero natives — the post-disable restore window no longer re-fires the world-release burst). If it still crashes, report the log with the crash. |
+| Crash on *enable → disable → load* | Fixed in 0.3.10 (the mod goes silent during any load/transition, `Dead City: load/transition detected` in the log) and hardened in 0.3.13 (a disabled-and-idle mod calls zero natives — the post-disable restore window no longer re-fires the world-release burst); **0.3.17** adds the player-ped signal — the mod also goes silent while the player
+ped is gone, covering a teardown that starts before the loading screen. If it still crashes, report the log with the crash. |
+| Cars spawn inside each other / glitch and burst apart | 0.3.17: a car that would land on another vehicle is dropped at the last moment (its memory kept for a later pass), so the physics solver no longer has two cars sharing a spot. If you still see it, report the log. |
 | Stuck on the loading screen after enable/disable (no crash) | 0.3.15: the mod now throttles create issuance the moment even one create stalls, so the pile of half-built create tasks that could catch the loader is kept small, and it issues nothing during a load. Wait for the `load/transition detected` line, then the world should settle. If it still hangs, report `ViceHook.log` — the remaining suspect is ViceHook pinning create tasks across a world teardown. |
 
 ## Building from source

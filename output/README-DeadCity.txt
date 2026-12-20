@@ -1,5 +1,5 @@
 ================================================================================
- DEAD CITY 0.3.16 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
+ DEAD CITY 0.3.17 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
 ================================================================================
 
  VERSIONING: the mod is pre-1.0. The version markers in the source and the older
@@ -34,6 +34,38 @@ automatically — no live drivers or pedestrians share them), and NO POLICE
 EVER RESPOND: the parked police cars are loot only, the wanted level is
 kept at zero and random cops never spawn while the addon is on.
 
+
+--------------------------------------------------------------------------------
+ WHAT IS NEW IN 0.3.17 (2026-12-20) - the vehicle-ownership budget, the landing overlap check, the wider bands
+--------------------------------------------------------------------------------
+  The owner, after the 0.3.16 session: "when dead city is enabled loading a game
+  crashed again, some cars sometimes spawn inside cars glitching them, and increase
+  the range so roadblocks and cars spawn further away and never like 10m in front,
+  BUT WITH EXCEPTION FOR INITIAL ENABLE THERE THEY CAN SPAWN CLOSE". Four changes:
+  * THE VEHICLE OWNERSHIP BUDGET (the car twin of the 0.3.15 ped leak). The 0.3.16
+    log caught the vehicle-side refusal: "spawnVehicle: refused: this script already
+    owns 98/100 vehicles, the most the game lets one script own". Parked + traffic +
+    roadblock cars + the ADOPTED parked cars + recalls all compete for one script's
+    ~98-vehicle allowance; past it every create is refused, the sync fallbacks burn
+    300 frames per refusal, and the refusals were counted as MODEL failures (the log
+    blacklisted a recalled car: "vehicle recall: spawnVehicle refused asterope2
+    (blacklisted)"). Dead City now keeps its TOTAL owned vehicles - every car it holds
+    + vehicle creates in flight - at or below 90, and a refusal near the budget is the
+    game's cap, not the model's (no more blacklisting on a capacity refusal).
+  * CARS NO LONGER LAND INSIDE EACH OTHER. A car that would overlap another vehicle
+    at the moment it lands is dropped (its memory kept for a later pass) instead of
+    bursting the two apart through the physics solver. The spawn-time spacing check
+    only knew the mod's own cars; this last-moment check also sees the game's own
+    parked cars and anything that moved onto a reserved spot while the create streamed.
+    The traffic lane offset is re-checked after its 2 m shift too.
+  * THE BANDS MOVED OUT. Parked cars and roadblocks 150..200 -> 180..230 m, traffic
+    inner edge 120 -> 150 m (outer edge still the Traffic Range setting). The enable
+    prefill keeps its close bands (cars/traffic from 25 m, roadblocks 40..140 m) -
+    the owner's explicit exception - and the runway guard now SPARES the prefill.
+  * CRASH HARDENING (the load-save class). A save/load tears the world down BEFORE the
+    loading screen appears, so the loading-screen probe can miss the window. The player
+    ped is now a second transition signal: while it is gone the mod goes silent for the
+    frame ("Dead City: player ped gone" in the log).
 
 --------------------------------------------------------------------------------
  WHAT IS NEW IN 0.3.16 (2026-12-20) - the 500 m earshot, silent waves, regrowth on by default
@@ -424,7 +456,7 @@ PARKED CARS
                         (default 100, within 200 m). Each is placed in the
                         exact spot of a nearby empty ambient car when there is
                         one — real parking positions, real heading — otherwise
-                        on a REAL ROAD NODE in the 150-200 m no-pop-in band
+                        on a REAL ROAD NODE in the 180-230 m no-pop-in band
                         (never at your feet, never in the water — the
                         ground-snapped fallback refuses submerged spots too).
                         They are yours to drive. About three cars in four get a
@@ -454,7 +486,7 @@ PARKED CARS
 ABANDONED TRAFFIC
   Abandoned Traffic ... Cars left on the streets where the traffic stopped
                         (default 150) — the city abandoned mid-rush. Each
-                        spawns still on a real road (120-200 metres out, the
+                        spawns still on a real road (from 150 metres out, the
                         no-pop-in band) and stands in the lane to the RIGHT of
                         its own direction of travel (v3.3 - the right side of a
                         road all faces one way, the left the other, like real
@@ -530,7 +562,7 @@ VEHICLE MEMORY
                         fill the cap minus the slots held for the memories
                         in range, and the recall job claims those held
                         slots, so coming back brings your remembered cars
-                        home while the city stays full. NO TWO CARS EVER FORM ON THE SAME SPOT (v2.7): every placement — fresh or recalled — is refused when another car (a live one, yours, or a remembered car on its way back to that spot) already holds it, so cars stop stacking on one road node and bursting apart; a roadblock whose car spot is taken is built car-less (its barrier row still goes down), and a record whose spot is taken waits for it to clear instead of blocking the whole kind. A
+                        home while the city stays full. NO TWO CARS EVER FORM ON THE SAME SPOT (v2.7): every placement — fresh or recalled — is refused when another car (a live one, yours, or a remembered car on its way back to that spot) already holds it, so cars stop stacking on one road node and bursting apart; a roadblock whose car spot is taken is built car-less (its barrier row still goes down), and a record whose spot is taken waits for it to clear instead of blocking the whole kind. 0.3.17 adds the last-moment check: a car that would overlap another vehicle at the moment it lands is dropped instead of bursting the two apart. A
                         DESTROYED car is not remembered: destroyed stays
                         destroyed. Up to 200 vehicles are remembered; past
                         that the farthest memory is forgotten. Memories last
@@ -782,8 +814,8 @@ STATUS
   spawn pipeline fills it in SECONDS (many creates in flight at once), and every band
   works close (parked cars and traffic from 25 m out, roadblocks from 40 m, the dead
   across 30..250 m), so the neighbourhood is a dead city right away. Once the counts
-  are met the no-pop-in bands apply: fresh cars, traffic and
-  roadblocks come 120-200 m out on real roads, never at your feet and never in the
+  are met the no-pop-in bands apply: fresh cars, roadblocks and traffic
+  come 180-230 m out (traffic from 150 m) on real roads, never at your feet and never in the
   water; the living zombie count is topped up on the ~100-150 m ring (0.3.13; was
   230-270 m, so the models actually stream and the dead are visible); and the memories you left behind return exactly where they fell. Move a
   little and watch the counts under Status.
@@ -882,7 +914,7 @@ STATUS
     collector were calling game natives while the game tore the world down to
     load. Fixed in v0.3.10 - any load / scene transition makes Dead City go
     completely silent (no game natives) until the world settles; the log says
-    "Dead City: load/transition detected". If it still crashes, report the log.
+    "Dead City: load/transition detected". 0.3.17 adds a second transition signal: while the player ped is gone the mod also goes silent for the frame ("Dead City: player ped gone"), covering a teardown that starts before the loading screen appears. If it still crashes, report the log.
   * Abandoned traffic stuck at "0 of N" while parked cars filled (0.3.9 and
     earlier): the in-flight cap counted EVERY outstanding create, so a few
     stalled parked/zombie creates blocked traffic for minutes. Fixed in v0.3.10
@@ -892,7 +924,7 @@ STATUS
   road-node snap could put several cars on the same node, and a recalled car
   could be overlapped by a fresh one. Fixed in v2.7 — every placement is now
   refused when another car (live, yours, or a remembered car returning to that
-  spot) already holds it, so cars keep a 3.5 m gap and never burst. If you
+  spot) already holds it, so cars keep a 3.5 m gap and never burst. 0.3.17 adds a last-moment check: a car that would overlap another vehicle AT THE MOMENT IT LANDS is dropped (its memory kept for a later pass), so a car that streamed onto a taken spot no longer bursts the two apart. If you
   still see it, note where and report it.
 * Zombies used to bug over the car alive and only fall on the second hit
   (v2.7 and earlier): the anti-knockdown setup keeps a bumped zombie on its
@@ -917,8 +949,8 @@ STATUS
   angle) and takes its height from the real ground at the car. If one still
   rests on a barrier, note it and report it.
 * Abandoned traffic too close or too far: the Traffic Range setting
-  (v2.9) controls how far it extends (Tight 120-180 / Normal 120-200 /
-  Wide 120-260 m). The inner edge is always 120 m (0.3.13; was 150) - traffic never
+  (v2.9) controls how far it extends (Tight 150-180 / Normal 150-200 /
+  Wide 150-260 m). The inner edge is always 150 m (0.3.17; was 120 in 0.3.13) - traffic never
   forms at your feet. Set it to taste.
 * "spawnVehicle refused <model>" / "spawnPed refused <model>" / "spawnObject
   refused <model>" lines in the log mean the game does not have that model on

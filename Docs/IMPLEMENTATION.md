@@ -3,7 +3,7 @@
 > **Internal doc:** the full feature table, the design rationale and the per-version history of the
 > mod. The user-facing front page is [`../README.md`](../README.md).
 >
-> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.16`** (next `0.3.17`).
+> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.17`** (next `0.3.18`).
 > The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.9 = 0.3.9**,
 > v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`.
 > The single source of the number is the constant `kDeadCityVersion`.
@@ -67,7 +67,7 @@ on-screen menu. See *Standalone build* below; it is the portable build to put on
 ### Parked cars
 | Switch | Effect |
 |---|---|
-| **Parked Cars** | Driverless cars stand on the streets around you (default **100**, within **200 m**). Each is placed in the exact spot and heading of a nearby *empty ambient* car when one exists — real parking positions — otherwise on a **real road node** in the 150–200 m no-pop-in band, lane heading included (never at your feet, never on a pier or in the sea; the ground-snapped fallback for road-less areas refuses submerged spots too — the ambient car it replaced is deleted). Cars are made mission entities, engines off (and fireproof — see *Empty Streets*); **about three cars in four get a door, bonnet or trunk left hanging open** (v3.3, was one in seven — cabin doors weighted, so the street reads as people who left in a hurry); far-behind ones are recycled and replaced — with *Vehicle Memory* on (default) they are **remembered** and return on the way back; your current ride is never culled. Switching this on turns *Empty Streets* on automatically. |
+| **Parked Cars** | Driverless cars stand on the streets around you (default **100**, within **200 m**). Each is placed in the exact spot and heading of a nearby *empty ambient* car when one exists — real parking positions — otherwise on a **real road node** in the 180–230 m no-pop-in band, lane heading included (never at your feet, never on a pier or in the sea; the ground-snapped fallback for road-less areas refuses submerged spots too — the ambient car it replaced is deleted). Cars are made mission entities, engines off (and fireproof — see *Empty Streets*); **about three cars in four get a door, bonnet or trunk left hanging open** (v3.3, was one in seven — cabin doors weighted, so the street reads as people who left in a hurry); far-behind ones are recycled and replaced — with *Vehicle Memory* on (default) they are **remembered** and return on the way back; your current ride is never culled. Switching this on turns *Empty Streets* on automatically. |
 | **Parked Car Count / Car Radius** *(v3.6 rename)* | 5–200 cars (default **100**), 60–300 m (default **200**, saved). Renamed from *Car Count* — it is the parked, lootable cars only, **not** the total. |
 | **Car State** | *Mixed* (75 % intact, 25 % wrecked), *Pristine* (repaired) or *Wrecked* (battered, a tyre burst). |
 | **Police Cars / Police Rarity** | Some parked cars are police or military vehicles (cop cars and military cars only — the same 13-model table the roadblocks use) — plain model plus the game's own police preset (lightbar and livery), applied through the same native Kerosene uses, with a presence check and a plain fallback. Default: one parked car in **50**. They are **loot only** — while Dead City is enabled no police ever respond (leonida-undead's hold set, re-held four times a second): the max wanted level is capped at 0, the wanted level is disabled, police ignore you, random cops never spawn, and any star that somehow appears is cleared. Your original max wanted level is restored when you switch it off. |
@@ -75,9 +75,9 @@ on-screen menu. See *Standalone build* below; it is the portable build to put on
 ### Abandoned traffic
 | Switch | Effect |
 |---|---|
-| **Abandoned Traffic** | Cars left on the streets where the traffic stopped — the city abandoned mid-rush (default **150**). Each spawns still on a real road node in a real lane, 120–200 m out (never at your feet), and stands in the **lane to the right of its own direction of travel** (v3.3) — the right-hand side of a road all faces one way, the left-hand side the other, like real two-way traffic instead of a row in the middle: **no driver, engine off, no drive task — it never moves on its own**. Its velocity is zero because nothing moves it, *not locked*: ram one with your car and it rolls like real physics. About three cars in four get a door, bonnet or trunk left hanging open. Cars left far behind (past 300 m) are recycled and replaced — with *Vehicle Memory* on they are **remembered** and return on the way back; the *Car State* setting dresses them too; you can take the wheel of any of them. Switching this on turns *Empty Streets* on automatically — the cars you see are the dead city's, never live drivers. |
+| **Abandoned Traffic** | Cars left on the streets where the traffic stopped — the city abandoned mid-rush (default **150**). Each spawns still on a real road node in a real lane, from 150 m out (never at your feet), and stands in the **lane to the right of its own direction of travel** (v3.3) — the right-hand side of a road all faces one way, the left-hand side the other, like real two-way traffic instead of a row in the middle: **no driver, engine off, no drive task — it never moves on its own**. Its velocity is zero because nothing moves it, *not locked*: ram one with your car and it rolls like real physics. About three cars in four get a door, bonnet or trunk left hanging open. Cars left far behind (past 300 m) are recycled and replaced — with *Vehicle Memory* on they are **remembered** and return on the way back; the *Car State* setting dresses them too; you can take the wheel of any of them. Switching this on turns *Empty Streets* on automatically — the cars you see are the dead city's, never live drivers. |
 | **Abandoned Traffic Count** *(v3.6 rename)* | 4–200 cars (default **150**, saved). Renamed from *Traffic Count* — the abandoned cars on the roads, not the parked ones. |
-| **Traffic Range** *(v2.9)* | How far the abandoned traffic extends from you: **Tight** (120–180 m), **Normal** (120–200 m, default) or **Wide** (120–260 m). The inner edge is fixed at 120 m (0.3.13; was 150) — fresh traffic still never forms at your feet whatever the range. Saved. |
+| **Traffic Range** *(v2.9)* | How far the abandoned traffic extends from you: **Tight** (150–180 m), **Normal** (150–200 m, default) or **Wide** (150–260 m). The inner edge is fixed at 150 m (0.3.17; was 120 in 0.3.13) — fresh traffic still never forms at your feet whatever the range. Saved. |
 
 ### Police roadblocks
 | Switch | Effect |
@@ -960,6 +960,61 @@ Implementation notes, for anyone reading the source:
     and no "the dead are coming" string; only `DeadCity.asi` shipped to the game folders
     (`G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\`), the standalone stays a release
     artifact in `output\`. All copies MD5-verified identical.
+
+- **The vehicle-ownership budget, the landing overlap check, the wider bands (v0.3.17)**: the owner's
+  0.3.16 session — *"when dead city is enabled loading a game crashed again, some cars sometimes spawn
+  inside cars glitching them, and increase the range so roadblocks and cars spawn further away and never
+  like 10m in front, BUT WITH EXCEPTION FOR INITIAL ENABLE THERE THEY CAN SPAWN CLOSE"*. Four changes,
+  all in `src/deadcity.cpp`:
+  - **The vehicle-ownership budget (`kVehOwnBudget` 90)** — the vehicle twin of the 0.3.15 ped leak.
+    The 0.3.16 log caught the refusal: *"spawnVehicle: refused: this script already owns 98/100
+    vehicles, the most the game lets one script own"* — parked cars + traffic + roadblock cars + the
+    ADOPTED parked cars + recalls all compete for one script's ~98-vehicle allowance, and past it every
+    create is refused while the sync fallbacks burn 300 frames per refusal. Worse, the refusals were
+    counted as MODEL failures (the log blacklisted a recalled car: *"vehicle recall: spawnVehicle
+    refused asterope2 (blacklisted)"* right after the cap refusal). New `ownedVehicles()` (= `g_cars` +
+    `g_traf` + blocks-with-live-car + in-flight vehicle creates; pure list arithmetic, hot-path safe)
+    caps the total at 90: every vehicle batch checks it before issuing (`spawnCarBatch`,
+    `spawnTrafficBatch`, `spawnBlockBatch`, `vehRecallBatch`), and a refusal near the budget
+    (`ownedVehicles() >= kVehOwnBudget - 8`) is the GAME'S cap, not the model's — the collector skips
+    `noteFail` for the five vehicle kinds (`vehCap`, mirroring the ped side's `pedCap`) and every sync
+    fallback's blacklist site gained the same guard (`recallCar`, `recallBlock` ×2, the fresh/traffic
+    batches). The 90 sits under the documented ~98 stop with margin, like the ped side's 96.
+  - **The landing overlap check** — the owner's *"some cars sometimes spawn inside cars glitching
+    them, add a check befor spawn"*. The issue-time `spotFree` spacing check only knows Dead City's own
+    entities and the spot cache — the game's own cars (unadopted parked, released adopted) and anything
+    that moved onto a reserved spot while the create streamed are invisible to it, and a car that lands
+    inside another one bursts them apart through the physics solver. The collector now re-checks every
+    landed VEHICLE against the game's real nearby list (`nearPoint(lc, kSpotGap, false, true).vehs`,
+    the leonida item-set pattern): another vehicle within `kSpotGap` of the landing point (other than
+    the one that just landed) means the landing goes — a fresh car is deleted (its batch re-issues), a
+    `CK_VEH_RECALL` record is re-inserted for a later pass. Props and zombies are not checked (the owner
+    asked about cars; a prop brushing a car is cosmetic). The traffic lane-offset re-check happens
+    after its 2 m shift too, so a car shifted into a neighbour's spot is caught at issue time as well.
+  - **The bands moved out** — parked cars 150..200 → **180..230** (`placeCar`: `bandLo` min(180,
+    bandHi·0.75), `bandHi` min(230, Car Radius·2)), roadblocks 150..200 → **180..230**
+    (`kBlockSpawnLo/Hi`), traffic inner edge 120 → **150** (`trafBandLo` steady; the outer edge stays
+    the Traffic Range setting, 180/200/260). The enable prefill keeps its close bands (cars/traffic
+    from 25 m, roadblocks 40..140 m, zombies across 30..250 m) — the owner's explicit exception — and
+    the runway guard (`8 + speed·2` m) now SPARES the prefill (`!g_prefill &&`), so the enable fill can
+    still spawn close while steady-state spawns never land in the player's runway.
+  - **Crash hardening (the load-save class)** — the 0.3.16 crash (`0x80000003` at
+    `larp-image+0x3DDE8AD`, the same recurring game-script assert as items 48/53/55) landed with NO
+    `load/transition detected` line: a save/load tears the world down BEFORE the loading screen
+    appears, so the v0.3.10 probe can miss that window and Dead City's natives fire into a dying world.
+    The player ped is now the SECOND transition signal: `!exists(me())` (the same proven-safe pattern
+    every spawn batch uses) sets `g_pedGone`, the transition is logged once (*"Dead City: player ped
+    gone - world not settled, going silent"*), and `deadCityTick` returns right after `g_tNow += dt` +
+    `drainMsgs()` while `g_loading || pedGone` — no `clearWantPass`, no collector, no restore window,
+    no holds: nothing touches the game's natives until the world settles. `g_tNow` still advances, so
+    no timer pile-up fires when it settles. **Attribution is still unproven** (the log tail shows
+    normal driving — either teardown raced ahead of the loading screen or the owner's description
+    differs from the log), so this is hardening, not a confirmed fix; the A/B rename test
+    (`DeadCity.asi` → `DeadCity.asi.off`) is still owed by the owner.
+  - Version **0.3.17** (`kDeadCityVersion`); both builds rebuilt clean, `dumpbin /exports` clean
+    (3 names on the addon, none on the standalone), both binaries carry `0.3.17`; only `DeadCity.asi`
+    shipped to the game folders (`G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\`), the
+    standalone stays a release artifact in `output\`. All copies MD5-verified identical.
 
 ---
 
