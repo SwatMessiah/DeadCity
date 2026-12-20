@@ -34,6 +34,20 @@ automatically — no live drivers or pedestrians share them), and NO POLICE
 EVER RESPOND: the parked police cars are loot only, the wanted level is
 kept at zero and random cops never spawn while the addon is on.
 
+ SAVING - READ THIS FIRST
+ --------------------------------------------------------------------------------
+ DO NOT SAVE while the mod is enabled. A save made inside the dead city keeps
+ the dead city - the zombies, the abandoned cars, the empty streets - baked into
+ that save file permanently.
+
+ WANT TO PLAY NORMALLY AGAIN? Disable the mod, then restart the game and LOAD
+ your last save (the one you made BEFORE enabling). That is the instant and
+ reliable way back to a normal city. After disabling, the mod hands the world
+ back, but the game's own traffic and pedestrians reseed on their own schedule -
+ slow after a long session - so loading your last save is the way back.
+
+ Save a slot BEFORE you enable, and never overwrite it while the mod is on.
+
 
 --------------------------------------------------------------------------------
  WHAT IS NEW IN 0.3.18 (2026-12-20) - the world-restore fix, zombie ejection, the speed-scaled forward ring
