@@ -1,5 +1,5 @@
 ================================================================================
- DEAD CITY 0.3.17 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
+ DEAD CITY 0.3.18 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
 ================================================================================
 
  VERSIONING: the mod is pre-1.0. The version markers in the source and the older
@@ -34,6 +34,42 @@ automatically — no live drivers or pedestrians share them), and NO POLICE
 EVER RESPOND: the parked police cars are loot only, the wanted level is
 kept at zero and random cops never spawn while the addon is on.
 
+
+--------------------------------------------------------------------------------
+ WHAT IS NEW IN 0.3.18 (2026-12-20) - the world-restore fix, zombie ejection, the speed-scaled forward ring
+--------------------------------------------------------------------------------
+  The owner, after the 0.3.17 session: "when i disable the mod and enable it and
+  disable it and play or load a save game no traffic no npc walking around only
+  saw a police car so there needs to be a flag reset on disable", "i saw zombies
+  driving cars - not allow zombies driving a car but they should still be able to
+  drag the player out of the car", and "try based on player speed and driving
+  direction - detect and spawn more in front of him, maybe put the spawn range
+  circle center forward based on the speed". Three changes:
+  * THE WORLD RESTORE (the empty-world-after-load fix). holdRoadPopulation
+    disabled the vehicle generators in a 2000 m box around the player position
+    EVERY SECOND - so driving a few km and then disabling left the whole driven
+    path generators disabled, because the one-shot release at disable only
+    re-enabled the box around the disable point. Every box is now remembered
+    (g_holdBoxes, capped, cleared on the next enable) and releaseWorld re-enables
+    ALL of them. On top of that, a save load can leave the ambient-population
+    state stuck, so once a load is OBSERVED and the world has SETTLED (3 s), the
+    release is re-asserted exactly once (postLoadReleasePass) - the same single
+    release the disable frame fires, just fired later, once, after the world has
+    verifiably settled (NOT the per-second burst that raced load teardowns in
+    v0.3.13; the idle load watcher only READS the two probe natives every 0.5 s).
+  * ZOMBIE EJECTION. The game ambient AI (and the wander / go-to-noise tasks)
+    can seat an ambient-model zombie ped in a car - the owner saw zombies DRIVING.
+    zomPass now ejects any riding zombie every pass (GET_VEHICLE_PED_IS_USING ->
+    TASK_LEAVE_ANY_VEHICLE); the zombie own task is re-issued right after, so it
+    does not simply climb back in. It attacks the player car from OUTSIDE (that
+    is how the player gets dragged out of it), never rides in one.
+  * THE FORWARD RING. The biased 60% of fresh spawns now ALSO shift the ring
+    CENTER forward by a speed-scaled offset (ringAngle writes the pick shift,
+    ringCenter applies it) - the faster the player drives, the further ahead the
+    city stocks up (up to ~110 m at highway speed). The shift applies ONLY to the
+    biased picks, so the no-pop-in band holds for every spawn; the uniform 40%,
+    the prefill and standing still are unchanged. Recall batches (recorded
+    positions) are untouched.
 
 --------------------------------------------------------------------------------
  WHAT IS NEW IN 0.3.17 (2026-12-20) - the vehicle-ownership budget, the landing overlap check, the wider bands
@@ -386,6 +422,13 @@ WORLD
                         back on. Every feature below starts ON — night and fog
                         excepted (the optional mood): flipping this on runs the full
                         dead city; switch features off to taste.
+                        WORLD RESTORE (v0.3.18): switching off re-enables
+                        EVERY generator area the mod switched off while you
+                        drove (not just the one around the disable point), and
+                        after a save load the release is re-asserted once the
+                        world settles - so the loaded save's traffic and
+                        pedestrians are not left blocked (the empty-world-
+                        after-load fix).
   Empty Streets ....... No traffic, no pedestrians, no police, NO FIRES. The random world
                         is held at zero every frame, and every 2 seconds the
                         streets are SWEPT: ambient pedestrians within 300 m,
@@ -584,6 +627,11 @@ ZOMBIES
                         (ag_beuz_m_01) — the rates are settings below. They
                         shamble, they do not chase from far away. Get close and
                         they attack.
+                        THEY NEVER DRIVE (v0.3.18): a zombie the
+                        game's ambient AI seats in a car is ejected every
+                        half-second (TASK_LEAVE_ANY_VEHICLE) - they attack
+                        your car from OUTSIDE (that is how you get dragged
+                        out of it), never ride in one.
                         They are not knocked over by small impacts — but a
                         MOVING CAR puts one down for good instead of shoving
                         it around on its feet (v2.8: the car's reach is now a
@@ -887,7 +935,7 @@ STATUS
    should return on their own. (v3.6: the reliable, instant fix is to LOAD
    YOUR LAST SAVE - it brings the living city back at once, because the game
    reseeds its population on its own schedule and that can be slow after a
-   long enabled session.) If they never do, report it with the log.
+   long enabled session.) v0.3.18: the mod now re-enables EVERY generator area it switched off while you drove (not just the one around the disable point) and re-asserts the release once after a save load settles, so the loaded save is not left blocked. If they never do, report it with the log.
  * Zombies or cars were still standing around after switching Dead City
    off (v3.0 and earlier): a spawn job that was already running when you
    switched off finished its current spawn AFTER the clear, and the straggler
@@ -935,6 +983,14 @@ STATUS
   bonnet and roof included) and any car faster than a crawl (1.5 m/s) puts
   every zombie in reach down, every frame; a zombie riding a stopped car is
   put down too. If one still stands on the car, note the speed and report it.
+* Zombies driving / sitting in cars (v0.3.17 and earlier): the game's ambient
+  AI (and the wander / go-to-noise tasks) can seat an ambient-model zombie ped
+  in a car, so a zombie could end up DRIVING one. Fixed in v0.3.18 - every
+  half-second pass ejects any riding zombie (GET_VEHICLE_PED_IS_USING ->
+  TASK_LEAVE_ANY_VEHICLE), and its own task is re-issued right after so it does
+  not climb back in. They attack your car from OUTSIDE (that is how you get
+  dragged out of it), never ride in one. If you still see one driving, report
+  the log.
 * Roadblocks piling into one mess, or a car spawning through a barrier
   (v2.8 and earlier): roadblocks now keep at least 14 m apart and the
   barrier props are obstacles like cars are, so fresh and recalled

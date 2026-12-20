@@ -9,7 +9,7 @@ horde that hears your running, your engine and your gunshots. The cars and the d
 > An early mod on a young modding scene. It works — but **expect bugs**: crashes, missing models,
 > odd spawns. Test it, report what breaks, enjoy the apocalypse.
 >
-> **Version 0.3.17** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
+> **Version 0.3.18** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
 > **Vodka (0.7.7 → 0.8.1)** and **Larp**. Prebuilt binaries: the **Releases** page of this repo.
 > *(Numbering: the mod is pre-1.0. The version markers in the source comments and the older
 > changelog entries keep the old `3.x` numbers of the same work — v3.8 = 0.3.8, v3.9 = 0.3.9.)*
@@ -52,7 +52,10 @@ where they are).
   body repaired, the mod's flags cleared, left where they stand) and everything the mod spawned or
   remembered is cleared. Switching it back on is a clean slate: nothing remembered, nothing spawned, and
   the enable fill repopulates the neighbourhood from scratch (0.3.12 — before this, a quick off → on could
-  leave the last session's dead and cars in place).
+  leave the last session's dead and cars in place). **0.3.18 also fixes the empty-world-after-load:**
+  the mod now remembers every area where it switched the traffic generators off while you drove and
+  re-enables all of them on disable, and after a save load it re-asserts the world release once the
+  world has settled — so the loaded save's traffic and pedestrians are not left blocked.
 - **Enable fills the block you are standing in — fast.** The mod asks the game for many cars, roadblocks
   and zombies **at once** (its own async spawn pipeline keeps up to a dozen creates in flight instead of
   building one every few seconds), so the neighbourhood is populated within seconds. Every spawn band
@@ -62,7 +65,9 @@ where they are).
   A car that would land on top of another one is dropped at the last moment instead (0.3.17).
 - **The city stocks up ahead of you as you drive.** Once the enable fill is done, fresh spawns form on
   the far rings — and about six spawns in ten form in a cone **in the direction you are facing**, so the
-  wrecks and the dead gather in your path instead of only behind you. The rest stay uniform, and the
+  wrecks and the dead gather in your path instead of only behind you. **0.3.18: the faster you drive, the
+  further ahead the ring's centre shifts** (up to ~110 m at highway speed), so the city actively stocks up
+  in your runway while you cover ground. The rest stay uniform, and the
   enable fill itself is still all-around. If the game's create system ever stalls, the mod throttles issuance to a trickle
   and lets it catch up instead of forcing spawns into it. 0.3.13 turned the old hard stop into that
   trickle, so a stall slows the flow instead of silencing the pipeline for a minute (0.3.11: the hard
@@ -82,7 +87,9 @@ where they are).
   to the sound (one global cooldown keeps waves apart whatever the source, so driving cannot flood;
   0.3.16: waves are **silent** — the corner message was removed). A gunshot or the horn carries up to
   the **Noise Radius (default 500 m, 0.3.16)** — roughly the whole neighbourhood.
-  Every corpse falls and stays where it fell.
+  Every corpse falls and stays where it fell. **They never drive (0.3.18):** a zombie that the game's
+  ambient AI seats in a car is ejected every half-second — they attack your car from outside (that is
+  how you get dragged out of it), never ride in one.
 - **The city remembers.** Distant cars and zombies sleep as *memories* and return exactly where they
   stood when you come back; the living count is always topped up to your setting, with slots held
   back so the specific dead and cars you left behind return too. Fresh dead form on a ~100-150 m ring
@@ -162,7 +169,12 @@ to pick the new ones up.
   across a world teardown, which is outside this mod. **0.3.17** adds a second transition signal: the
   player ped itself. A save/load tears the world down *before* the loading screen appears, so the
   loading-screen probe can miss that window; while the player ped is gone the mod now goes silent for
-  the frame too (`Dead City: player ped gone` in the log).
+  the frame too (`Dead City: player ped gone` in the log). **0.3.18 — the empty world after a load:**
+  a save load can leave the ambient-population state stuck (no traffic, no pedestrians). The mod now
+  remembers every generator area it disabled while driving and re-enables all of them on disable, and
+  once a load is observed and the world has settled for 3 s it re-asserts the release exactly once
+  (`Dead City: load settled - world release re-asserted` in the log) — still a single post-settle call,
+  never the per-second burst that raced teardowns.
 - **Rare pop-in** when a distant memory re-enables in view (a deliberate trade-off).
 - **The whistle needs a pad** (aim + Y/triangle); no keyboard fallback.
 - **Overlaps Kerosene's own options** (density / weather): running both is harmless but redundant.
@@ -184,7 +196,8 @@ Open `ViceHook.log` (next to `ViceHook.dll`) first — it says what loaded and w
 | No zombies / no cars after driving away | **Fixed in 0.3.11, hardened in 0.3.13 and 0.3.15** — the create pipeline used to jam (stalled creates pinned the cap for the whole session) and every spawn kind died while driving; 0.3.13 turned the hard stop into a trickle so a stall only slows spawns. **0.3.15 fixed the "0 zombies" case:** peds the player drove away from were forgotten without being deleted, so the mod's owned-ped estimate ran ~40 low, the game hit its real cap, and the refusal cascade blacklisted all three zombie models — culled/sleeping peds are now actually deleted. The living count is always topped up on the ~100-150 m ring (0.3.13: zombies moved in from ~250 m so their models actually stream and are visible) and fresh spawns bias toward the way you are driving; drive a little and watch the **Status** rows. A "· N remembered" count is dead asleep in the world, waiting to return where it fell. |
 | Abandoned traffic stuck at "0 of N" | The log's `traffic: … alive + … in flight of N (cap …)` line says why: if the cap is full the spawns are waiting on a drowned create system — 0.3.10 stopped stalled creates from blocking the others, 0.3.11 drains stalls after 75 s, and 0.3.13 throttles a drowning system to a trickle instead of stopping, so this self-heals now. If the cap has room, the blocker is placement or the model table. Report the log. |
 | Zombies stop near 96 even with Zombie Count 150 | Not a bug — the game's per-script ped-ownership limit (0.3.14, margin raised in 0.3.15). One script cannot own more than ~120-148 peds, so the mod caps its total owned peds at 96 to stay clear of the crashes that limit caused. See Known bugs. |
-| World empty after disabling | **Load your last save** — the instant and reliable way back (safe since 0.3.10, and since 0.3.13 the mod stays fully inert while disabled). Driving a little and waiting ~20 s also works but relies on the game's own reseeding, which is slower. |
+| World empty after disabling | **Load your last save** — the instant and reliable way back (safe since 0.3.10, and since 0.3.13 the mod stays fully inert while disabled). Driving a little and waiting ~20 s also works but relies on the game's own reseeding, which is slower. **0.3.18:** the mod now re-enables *every* generator area it switched off while you drove (not just the one around the disable point) and re-asserts the release once after a save load settles — if the loaded save still looks empty, report the log. |
+| Zombies driving / sitting in cars | **Fixed in 0.3.18** — a zombie the game's ambient AI seats in a car is ejected every half-second (`TASK_LEAVE_ANY_VEHICLE`). They attack your car from outside, never ride in one. If you still see one driving, report the log. |
 | Crash on *enable → disable → load* | Fixed in 0.3.10 (the mod goes silent during any load/transition, `Dead City: load/transition detected` in the log) and hardened in 0.3.13 (a disabled-and-idle mod calls zero natives — the post-disable restore window no longer re-fires the world-release burst); **0.3.17** adds the player-ped signal — the mod also goes silent while the player
 ped is gone, covering a teardown that starts before the loading screen. If it still crashes, report the log with the crash. |
 | Cars spawn inside each other / glitch and burst apart | 0.3.17: a car that would land on another vehicle is dropped at the last moment (its memory kept for a later pass), so the physics solver no longer has two cars sharing a spot. If you still see it, report the log. |

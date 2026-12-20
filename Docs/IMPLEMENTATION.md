@@ -3,7 +3,7 @@
 > **Internal doc:** the full feature table, the design rationale and the per-version history of the
 > mod. The user-facing front page is [`../README.md`](../README.md).
 >
-> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.17`** (next `0.3.18`).
+> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.18`** (next `0.3.19`).
 > The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.9 = 0.3.9**,
 > v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`.
 > The single source of the number is the constant `kDeadCityVersion`.
@@ -1015,6 +1015,55 @@ Implementation notes, for anyone reading the source:
     (3 names on the addon, none on the standalone), both binaries carry `0.3.17`; only `DeadCity.asi`
     shipped to the game folders (`G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\`), the
     standalone stays a release artifact in `output\`. All copies MD5-verified identical.
+
+- **The world-restore fix, the zombie ejection, the speed-scaled forward ring (v0.3.18)** — the owner's
+  three asks from the 0.3.17 session: *"when i disable the mod and enable it and disable it and play or
+  load a save game no traffic no npc walking around only saw a police car so there needs to be a flag
+  reset on disable"*, *"i saw zombies driving cars ... not allow zombies driving a car but they should
+  still be able to drag the player out of the car"*, and *"try based on player speed and driving
+  direction - detect and spawn more in front of him, maybe put the spawn range circle center forward
+  based on the speed"*.
+  - **World restore (the empty-world-after-load fix).** `holdRoadPopulation` disabled the vehicle
+    generators in a 2000 m box around the player's position **every second** — so driving a few km and
+    then disabling left the whole driven path's generators disabled, because the one-shot release at
+    disable only re-enabled the box around the disable point. New `g_holdBoxes` (a `HoldBox` list, capped
+    at 128, near-duplicates within 60 m skipped, cleared on the next `applyAll`) records every box, and
+    `releaseWorld` re-enables **all** of them (re-enabling an already-active generator is a harmless
+    no-op). On top of that a save load can leave the ambient-population state stuck, so a load **watcher**
+    arms a one-shot: when a load is observed (`g_loadSeen`) and the world has **settled** for 3 s,
+    `postLoadReleasePass` re-asserts `releaseWorld` + `policeGive` **exactly once** (`g_loadReleaseDone`).
+    This is the SAME single release `handBack` fires on every disable — just fired later, after the world
+    has verifiably settled — NOT the per-second burst that raced load teardowns in v0.3.13 (the
+    0x80000003 crash class). The idle early-return path (v0.3.13, zero natives while disabled and idle)
+    now runs a throttled (0.5 s) load watcher that only **READS** the two probe natives
+    (`DLC::GET_IS_LOADING_SCREEN_ACTIVE`, `STREAMING::IS_LOAD_SCENE_ACTIVE`) and the player-ped existence
+    — reads are safe, writes are not. The watcher globals reset in `applyAll` (fresh session), `handBack`
+    (a disable is not a load — but `g_holdBoxes` is KEPT, since the post-load release re-enables those
+    boxes) and `kerosene_addon_init` (a re-init starts clean).
+  - **Zombie ejection (owner: "i saw zombies driving cars").** The game's ambient AI — and Dead City's own
+    `TASK_WANDER_STANDARD` / `TASK_GO_TO_COORD_ANY_MEANS` tasks — can seat an ambient-model zombie ped in a
+    car. `zomPass` (0.5 s) now ejects any riding zombie: `PED::GET_VEHICLE_PED_IS_USING` (the same verified
+    native `myVehicle()` uses, deadcity.cpp:817) non-zero → `TASK::TASK_LEAVE_ANY_VEHICLE` (corroborated,
+    natives.h:6398). Ejection is from ANY vehicle including the player's — the owner's drag-out is an
+    attack from OUTSIDE, never riding. The zombie's own task is re-issued later in the same pass (0.5–2 s),
+    overriding an ambient re-entry; if it climbs back in, the next pass ejects it again. `SET_PED_CONFIG_FLAG`
+    was deliberately NOT used (flag ids unverified on VI — item 38's lesson: documented ≠ proven). Leonida
+    has no ejection pattern (its empty world has no cars); DeadCity's abandoned traffic is what lets the
+    game's ambient AI seat zombie peds.
+  - **Speed-scaled forward ring (owner: "put the spawn range circle center forward based on the speed").**
+    `ringAngle` now takes an out-param `shift` and writes `min(g_playerSpeed * 1.6, 110)` for the **biased
+    60%** picks (0 for the uniform 40%, the prefill and standing still); new `ringCenter(c, shift)` shifts
+    the ring's centre forward along the facing. Wired into the **four** fresh-placement ring sites:
+    `roadSpot` (traffic + roadblocks), `placeCar`'s pass-2 bare-ground fallback, `spawnZomBatch`'s inline
+    ring (the refiller) and `zomSpot` (discovery / regrowth / enable-fill knots). The shift applies ONLY to
+    the biased picks, so the no-pop-in band holds for every spawn (a biased pick at the cone edge is
+    `sqrt(d² + shift² + shift·d)` from the player, ≥ d ≥ lo). Recall batches (recorded positions) and the
+    prefill (uniform, `g_prefill` → shift 0) are untouched.
+  - Version **0.3.18** (`kDeadCityVersion`); both builds rebuilt clean, `dumpbin /exports` clean
+    (3 names on the addon, none on the standalone), both binaries carry `0.3.18` and the new
+    `load settled - world release re-asserted` string; only `DeadCity.asi` shipped to the game folders
+    (`G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\`), the standalone stays a release artifact
+    in `output\`. All copies MD5-verified identical.
 
 ---
 

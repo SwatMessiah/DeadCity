@@ -13,6 +13,32 @@
 // switching Parked Cars, Abandoned Traffic, Police Roadblocks, Wandering Zombies or Dynamic Waves
 // on turns Empty Streets on automatically, so no live drivers or pedestrians share the streets.
 //
+// v0.3.18: the world-restore fix + zombie ejection + the speed-scaled forward ring (owner, 0.3.17
+// session: "when i disable the mod and enable it and disable it and play or load a save game no
+// traffic no npc walking around only saw a police car so there needs to be a flag reset on disable",
+// "i saw zombies driving cars ... not allow zombies driving a car but they should still be able to
+// drag the player out of the car", "try based on player speed and driving direction - detect and
+// spawn more in front of him maybe put the spawn range circle center forward based on the speed").
+// (1) THE WORLD RESTORE: holdRoadPopulation disabled the vehicle generators in a 2000 m box around
+// the player's position EVERY SECOND — driving a few km and disabling left the whole driven path's
+// generators disabled, because the one-shot release at disable only re-enabled the box around the
+// disable point. Every box is now remembered (g_holdBoxes, capped, cleared on the next enable) and
+// releaseWorld re-enables ALL of them. On top of that, a save load can leave the ambient-population
+// state stuck, so once a load is OBSERVED and the world has SETTLED (3 s), the release is re-asserted
+// exactly once (postLoadReleasePass) — the same single release handBack fires on every disable, just
+// fired later, once, after the world has verifiably settled (NOT the per-second burst that raced load
+// teardowns in v0.3.13; the idle load watcher only READS the two probe natives every 0.5 s).
+// (2) ZOMBIE EJECTION: the game's ambient AI (and the wander/go-to-noise tasks) can seat an
+// ambient-model zombie ped in a car — the owner saw zombies DRIVING. zomPass now ejects any riding
+// zombie every pass (GET_VEHICLE_PED_IS_USING -> TASK_LEAVE_ANY_VEHICLE); the zombie's own task is
+// re-issued right after, so it does not simply climb back in. It attacks the player's car from
+// OUTSIDE (that is how the player gets dragged out of it), never rides in one.
+// (3) THE FORWARD RING: the biased 60% of fresh spawns now ALSO shift the ring's CENTER forward by a
+// speed-scaled offset (ringAngle writes the pick's shift, ringCenter applies it) — the faster the
+// player drives, the further ahead the city stocks up. The shift applies ONLY to the biased picks, so
+// the no-pop-in band holds for every spawn; the uniform 40%, the prefill and standing still are
+// unchanged. Recall batches (recorded positions) are untouched.
+//
 // v0.3.17: the vehicle-ownership budget + the landing overlap check + the wider bands (owner, 0.3.16
 // session: "when dead city is enabled loading a game crashed again check the logs, and some cars
 // sometimes spawn inside cars glitching them, add a check befor spawn. and incrrase the range little
@@ -321,7 +347,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.17";
+const char kDeadCityVersion[] = "0.3.18";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -1444,12 +1470,30 @@ void holdCopsAndTransit() {
     VEHICLE::SET_RANDOM_TRAINS(FALSE);
     VEHICLE::SET_RANDOM_BOATS(FALSE);
 }
+// v0.3.18 — remember every generator-disable box so the release re-enables ALL of them.
+// holdRoadPopulation disables the generators in a 2000 m box around the player's CURRENT position,
+// every second. If the player drives a few km and then disables, a one-shot release centred on the
+// disable point only re-enabled that one box — the whole driven path stayed disabled and ambient
+// vehicles never respawned there (owner, 2026-12-20: after enable->disable->enable->disable->load,
+// "no traffic no npc walking around only saw a police car"). The box is fully described by its
+// centre (the radii are fixed), so only the centre is stored; near-duplicates are skipped and the
+// list is capped. Cleared on the next enable (applyAll) so each session records its own.
+struct HoldBox { float x, y, z; };
+std::vector<HoldBox> g_holdBoxes;
+void rememberHoldBox(const Vector3& c) {
+    for (const HoldBox& b : g_holdBoxes)
+        if (fabsf(b.x - c.x) < 60.f && fabsf(b.y - c.y) < 60.f) return;  // same area already recorded
+    if (g_holdBoxes.size() >= 128) g_holdBoxes.erase(g_holdBoxes.begin());  // cap: forget the oldest
+    g_holdBoxes.push_back(HoldBox{c.x, c.y, c.z});
+}
+
 void holdRoadPopulation() {
     // leonida's lockTraffic: stop the road population and the vehicle generators around the player.
     POPULATION::DISABLE_AMBIENT_ROAD_POPULATION(TRUE, TRUE);
     const Ped p = me();
     if (!exists(p)) return;
     const Vector3 c = coords(p);
+    rememberHoldBox(c);  // v0.3.18: record it so releaseWorld re-enables this exact box later
     Vector3 lo = c, hi = c;
     const float r = 2000.f;  // leonida's lockTraffic box (vehicleRadius + 500): kills the spawn-ins far
                              // beyond the sweep, where traffic used to appear and drive in untouched
@@ -1479,6 +1523,16 @@ void releaseWorld() {
         hi.x += r; hi.y += r; hi.z += 300.f;
         VEHICLE::SET_ALL_VEHICLE_GENERATORS_ACTIVE_IN_AREA(lo, hi, TRUE, TRUE);
     }
+    // v0.3.18 — re-enable EVERY box recorded this session, not just the one around the current
+    // position: a one-shot release centred on the disable point left the whole driven path's
+    // generators disabled (owner: empty world after disable->load). The boxes are kept until the
+    // next enable (applyAll clears them) so the post-load release (postLoadReleasePass) can use
+    // them too. Re-enabling an already-active generator is a harmless no-op.
+    for (const HoldBox& b : g_holdBoxes) {
+        Vector3 lo{b.x - 2000.f, b.y - 2000.f, b.z - 300.f};
+        Vector3 hi{b.x + 2000.f, b.y + 2000.f, b.z + 300.f};
+        VEHICLE::SET_ALL_VEHICLE_GENERATORS_ACTIVE_IN_AREA(lo, hi, TRUE, TRUE);
+    }
 }
 
 // After the master switch goes off, handBack() releases the world once. The game's ambient
@@ -1490,6 +1544,16 @@ void policeGive();  // defined below; needed here for the restore window
 int clearCars(), clearTraffic(), clearBlocks(), clearZoms();  // defined below; the straggler net
 double g_restoreUntil = 0;
 double g_nextRestore = 0;
+// v0.3.18 — the post-load world release. The owner's report (2026-12-20): after enable->disable->
+// enable->disable->LOAD a save, "no traffic no npc walking around only saw a police car" — the
+// loaded world stayed empty. The release at disable is complete (releaseWorld re-enables every
+// recorded generator box + road population), but a save load can leave the ambient-population
+// state stuck, so once a load is OBSERVED and the world has SETTLED, the release is re-asserted
+// exactly once. These globals track that: g_loadSeen (a load was observed), g_loadReleaseDone
+// (the one-shot already fired for it), g_loadSettleSince (when the current settled stretch began).
+bool g_loadSeen = false;
+bool g_loadReleaseDone = false;
+double g_loadSettleSince = 0;
 void restorePass() {
     if (g_tNow >= g_restoreUntil) return;
     if (g_tNow < g_nextRestore) return;
@@ -1717,6 +1781,25 @@ void policeGive() {  // once, immediate: the player's wanted system back (leonid
         PLAYER::SET_MAX_WANTED_LEVEL(g_savedMaxWanted > 0 ? std::min(g_savedMaxWanted, 5) : 5);
         g_savedMaxWanted = -1;
     }
+}
+
+// v0.3.18 — the one-shot post-load world release. Called ONLY when the world is settled (the
+// caller has already returned during a load/teardown) and a load has been observed (g_loadSeen).
+// After 3 s of continuous settling it re-asserts releaseWorld + policeGive exactly once, so a
+// save load whose ambient-population state got stuck does not leave the owner's city empty. This
+// is the SAME single release handBack() fires on every disable (proven safe) — just fired later,
+// once, after the world has verifiably settled — NOT the per-second burst that raced load
+// teardowns in v0.3.13. Master-off only; one-shot per observed load.
+void postLoadReleasePass() {
+    if (!g_loadSeen || g_loadReleaseDone) return;
+    if (g_loadSettleSince == 0) { g_loadSettleSince = g_tNow; return; }
+    if (g_tNow - g_loadSettleSince < 3.0) return;  // let the world sit still first
+    releaseWorld();
+    policeGive();
+    dcLog(KEROSENE_LOG_INFO,
+          "Dead City: load settled - world release re-asserted once so the loaded save's traffic/peds are not blocked by leftover hold flags");
+    g_loadReleaseDone = true;
+    g_loadSettleSince = 0;
 }
 
 // No fire department (owner, 2026-12-18): every fire still burning near the player is put out once
@@ -1986,7 +2069,15 @@ Model* pickFrom(Model* table, size_t count, Model** ok, int cap) {
 // is NO bias — the prefill fills the whole neighbourhood in every direction (the owner's "PREFILL the
 // area around the player"). GTA heading h (degrees, CCW from north): forward = (-sin h, cos h), which
 // is the ring's math angle 90 deg + h — verified against the roadblock code's own convention.
-float ringAngle() {
+// v0.3.18 (owner: "try based on player speed and driving direction - detect and spawn more in front of
+// him, maybe put the spawn range circle center forward based on the speed"): the biased 60% now ALSO
+// shifts the ring's CENTER forward by a speed-scaled offset — the faster the player drives, the further
+// ahead the city stocks up. ringAngle writes that pick's shift into `shift` (0 for the uniform 40%, the
+// prefill, and standing still); the caller then centres the ring on ringCenter(c, shift). The shift
+// applies ONLY to the biased picks, so the no-pop-in band holds for EVERY spawn: a biased pick at the
+// cone edge is sqrt(d^2 + shift^2 + shift*d) from the player, always >= d >= lo.
+float ringAngle(float& shift) {
+    shift = 0.f;
     if (g_prefill) return rndF(0.f, 6.2831853f);
     if ((rnd() % 100) < 60) {
         float h = 0.f;
@@ -1994,9 +2085,28 @@ float ringAngle() {
         const Ped p = me();
         if (exists(v)) h = ENTITY::GET_ENTITY_HEADING(v);
         else if (exists(p)) h = ENTITY::GET_ENTITY_HEADING(p);
+        // speed-scaled forward shift: 0 standing still, ~110 m at 70 m/s (252 km/h) and above.
+        shift = fminf(g_playerSpeed * 1.6f, 110.f);
         return (1.5707963f + h * 0.017453292f) + rndF(-1.05f, 1.05f);  // facing, up to ~60 deg off
     }
     return rndF(0.f, 6.2831853f);
+}
+
+// The ring centre for a pick: the player's position shifted `shift` metres forward along the facing.
+// shift == 0 (the uniform 40%, the prefill, standing still) returns the player's position unchanged,
+// so those spawns keep the exact no-pop-in band. Only the biased picks while moving get the shift.
+Vector3 ringCenter(const Vector3& c, float shift) {
+    if (shift <= 0.f) return c;
+    float h = 0.f;
+    const Vehicle v = myVehicle();
+    const Ped p = me();
+    if (exists(v)) h = ENTITY::GET_ENTITY_HEADING(v);
+    else if (exists(p)) h = ENTITY::GET_ENTITY_HEADING(p);
+    const float fa = 1.5707963f + h * 0.017453292f;  // forward, ring's math angle
+    Vector3 s = c;
+    s.x += cosf(fa) * shift;
+    s.y += sinf(fa) * shift;
+    return s;
 }
 
 // Placement: prefer the exact spot of a nearby driverless ambient car (real street positions, real
@@ -2052,9 +2162,11 @@ bool placeCar(Vector3& pos, float& heading, Vehicle& replace) {
     if (roadSpot(c, bandLo, bandHi, pos, heading)) return true;
     // Pass 2 — no road anywhere in the band: bare ground, ground-snapped, but never submerged.
     for (int tries = 0; tries < 12; ++tries) {
-        const float a = ringAngle();  // v0.3.11: biased ahead of the player (see ringAngle)
+        float shift = 0.f;
+        const float a = ringAngle(shift);  // v0.3.11: biased ahead; v0.3.18: + speed-scaled forward shift
         const float d = rndF(bandLo, bandHi);
-        const float x = c.x + cosf(a) * d, y = c.y + sinf(a) * d;
+        const Vector3 ctr = ringCenter(c, shift);  // v0.3.18: ring centre shifted forward while moving
+        const float x = ctr.x + cosf(a) * d, y = ctr.y + sinf(a) * d;
         float gz;
         if (groundZ(x, y, c.z + 15.f, &gz) && fabsf(gz - c.z) < 10.f && !inWater(x, y, gz) &&
             spotFree(Vector3{x, y, gz}, kSpotGap)) {  // v2.7: never drop a car on another one's spot
@@ -2955,11 +3067,13 @@ float surfaceZ(float x, float y, float fallback) {
 // the overlap is what burst them apart.
 bool roadSpot(const Vector3& c, float lo, float hi, Vector3& pos, float& heading) {
     for (int tries = 0; tries < 12; ++tries) {
-        const float a = ringAngle();  // v0.3.11: biased ahead of the player (see ringAngle)
+        float shift = 0.f;
+        const float a = ringAngle(shift);  // v0.3.11: biased ahead; v0.3.18: + speed-scaled forward shift
         const float d = rndF(lo, hi);
+        const Vector3 ctr = ringCenter(c, shift);  // v0.3.18: ring centre shifted forward while moving
         Vector3 at{};
-        at.x = c.x + cosf(a) * d;
-        at.y = c.y + sinf(a) * d;
+        at.x = ctr.x + cosf(a) * d;
+        at.y = ctr.y + sinf(a) * d;
         at.z = c.z;
         Vector3 node;
         float nh = 0.f;
@@ -3551,7 +3665,8 @@ void spawnZomBatch(int budget) {
         bool placed = false;
         Vector3 spot{};
         for (int tries = 0; tries < 12 && !placed; ++tries) {
-            const float a = ringAngle();  // v0.3.11: biased ahead of the player (see ringAngle)
+            float shift = 0.f;
+            const float a = ringAngle(shift);  // v0.3.11: biased ahead; v0.3.18: + speed-scaled forward shift
             // v3.8: the enable prefill spreads the dead over the whole 30..250 m neighbourhood; the
             // steady ring afterwards is the ~100-150 m ring (owner, 2026-12-20: "it says 40 but i cant
             // see them ... it should SPAWN 100M AWAY"). v0.3.13: was the 230..270 m circle (v3.3) — out
@@ -3560,7 +3675,8 @@ void spawnZomBatch(int budget) {
             // forward ring bias keeps them ahead) yet close enough to actually load and be seen.
             const float d = g_prefill ? rndF(30.f, 250.f)
                                       : rndF(100.f, 150.f);  // the ~100-150 m ring (owner, 2026-12-20)
-            const float x = c.x + cosf(a) * d, y = c.y + sinf(a) * d;
+            const Vector3 ctr = ringCenter(c, shift);  // v0.3.18: ring centre shifted forward while moving
+            const float x = ctr.x + cosf(a) * d, y = ctr.y + sinf(a) * d;
             float gz;
             // v0.3.15: reject water — the same check zomSpot has (discovery/regrowth/enable-fill). This
             // refiller had its own inline ring and was missing it, so the steady top-up spawned zombies
@@ -4082,6 +4198,15 @@ void zomPass() {
         // Death is detected and treated per-frame by deathPass (v2.5): a dead zombie is marked
         // here and skipped — its body stays on the ground until the corpse cap or a clear.
         if (z.dead) continue;
+        // v0.3.18 (owner: "i saw zombies driving cars ... not allow zombies driving a car"): the
+        // game's ambient AI — and the wander / go-to-noise tasks below — can seat an ambient-model
+        // zombie ped in a car. Eject any zombie riding in anything, every pass. They must attack the
+        // player's car from OUTSIDE (that is how the player gets dragged out of it), never ride in
+        // one. GET_VEHICLE_PED_IS_USING is the same verified native myVehicle() uses; the ejection is
+        // the corroborated TASK_LEAVE_ANY_VEHICLE. The zombie's own task is re-issued further down,
+        // so it does not simply climb back in; if it ever does, the next pass ejects it again.
+        const Vehicle riding = PED::GET_VEHICLE_PED_IS_USING(z.p, FALSE);
+        if (exists(riding)) TASK::TASK_LEAVE_ANY_VEHICLE(z.p, 0, 0);
         const float d = dist(coords(z.p), pc);
         // Sight is line-of-sight (Zombie Vision setting): walls and vehicles block it. Short-circuit
         // order keeps the probe to the few zombies near enough to matter.
@@ -4136,9 +4261,11 @@ void trimRecs(const Vector3& pc) {
 // are refused (inWater): a coastal ring point would otherwise drop the dead on the sea surface.
 bool zomSpot(const Vector3& c, float lo, float hi, Vector3& out) {
     for (int tries = 0; tries < 12; ++tries) {
-        const float a = ringAngle();  // v0.3.11: biased ahead of the player (see ringAngle)
+        float shift = 0.f;
+        const float a = ringAngle(shift);  // v0.3.11: biased ahead; v0.3.18: + speed-scaled forward shift
         const float d = rndF(lo, hi);
-        const float x = c.x + cosf(a) * d, y = c.y + sinf(a) * d;
+        const Vector3 ctr = ringCenter(c, shift);  // v0.3.18: ring centre shifted forward while moving
+        const float x = ctr.x + cosf(a) * d, y = ctr.y + sinf(a) * d;
         float gz;
         if (groundZ(x, y, c.z + 15.f, &gz) && fabsf(gz - c.z) < 8.f && !inWater(x, y, gz)) {
             out.x = x; out.y = y; out.z = gz + 0.2f;
@@ -4869,6 +4996,9 @@ void setItemsVisible(bool on) {
 // does not forget the settings; flipping it back on runs applyAll() from the flags.
 void handBack() {
     g_resetPending = false;  // v0.3.12: disabling cancels any pending fresh-reset (the clear below covers it)
+    // v0.3.18: clear the post-load release watcher (a disable is not a load). g_holdBoxes is KEPT —
+    // the post-load release (postLoadReleasePass) re-enables those exact boxes after a save load.
+    g_loadSeen = false; g_loadReleaseDone = false; g_loadSettleSince = 0;
     releaseWorld();
     nightOff();
     fogRelease();
@@ -4915,6 +5045,10 @@ void handBack() {
 // passes all follow from the flags in the tick itself.
 void applyAll() {
     g_restoreUntil = 0;  // the addon is back on: cancel any pending world-release re-assertion
+    // v0.3.18: a fresh session — clear the post-load release watcher and the recorded generator boxes
+    // (this session records its own; the release at its disable re-enables them).
+    g_loadSeen = false; g_loadReleaseDone = false; g_loadSettleSince = 0;
+    g_holdBoxes.clear();
     // v0.3.12 — the fresh reset (owner: enable -> disable -> enable "SHOULD RESET EVERYTHING NOTHING
     // REMEMBERED NOTHING SPAWNED LIKE A FRESH ENABLE"). A disable that landed while a spawn job was in
     // flight QUEUED its clear (handBack -> wantClear) instead of running it; the old code threw that
@@ -5299,13 +5433,41 @@ void deadCityTick(double dt) {
     // script code, caught mid-burst in ViceHook-crash.txt). Returning here keeps a paused mod inert.
     // drainMsgs only reaches the Kerosene/ViceHook log, never the game, so it stays safe.
     if (!g_masterOn && g_pending.empty() && g_restoreUntil <= g_tNow && g_clearWant == 0) {
+        // v0.3.18 — a lightweight load watcher, throttled (READS only, every 0.5 s). The v0.3.13
+        // crash was the restore window's per-second world-release WRITES racing a load teardown, not
+        // these probes; the owner's empty-world-after-load report (no traffic, no NPCs, only a police
+        // car) needs Dead City to notice the load and re-assert the release once it settles. While
+        // loading or the ped is gone: stay silent, no writes. Once settled: postLoadReleasePass may
+        // fire the one-shot release (3 s of settling required — see its definition).
+        static double nextProbe = 0;
+        if (g_tNow >= nextProbe) {
+            nextProbe = g_tNow + 0.5;
+            const bool wasLoading = g_loading;
+            g_loading = DLC::GET_IS_LOADING_SCREEN_ACTIVE() || STREAMING::IS_LOAD_SCENE_ACTIVE();
+            const bool pedGone = !exists(me());
+            g_pedGone = pedGone;
+            if (g_loading) {
+                if (!wasLoading) {
+                    g_loadSeen = true; g_loadReleaseDone = false; g_loadSettleSince = 0;  // arm the one-shot
+                    dcLog(KEROSENE_LOG_INFO, "Dead City: load detected (idle) - will re-assert the world release once it settles");
+                }
+                g_loadSettleSince = 0;  // not settled yet
+            } else if (pedGone) {
+                g_loadSettleSince = 0;  // world not settled
+            } else {
+                postLoadReleasePass();  // settled: maybe fire the one-shot release
+            }
+        }
         drainMsgs();
         return;
     }
     const bool wasLoading = g_loading;
     g_loading = DLC::GET_IS_LOADING_SCREEN_ACTIVE() || STREAMING::IS_LOAD_SCENE_ACTIVE();
-    if (g_loading && !wasLoading)
+    if (g_loading && !wasLoading) {
         dcLog(KEROSENE_LOG_INFO, "Dead City: load/transition detected - going silent until the world settles");
+        // v0.3.18: arm the one-shot post-load world release (fires once, 3 s after the world settles).
+        g_loadSeen = true; g_loadReleaseDone = false; g_loadSettleSince = 0;
+    }
     // v0.3.17 — the player ped is the SECOND transition signal. A save/load tears the world down BEFORE
     // the loading screen appears (the v0.3.13 race), so the probe above can miss the window and Dead
     // City's natives fire into a dying world — the 0x80000003 assert in game script code the owner hit on
@@ -5334,7 +5496,7 @@ void deadCityTick(double dt) {
     // disable are still reaped and deleted, and the blacklist self-heal (decayBlacklist) keeps running.
     collectCreates();
     decayBlacklist();
-    if (!g_masterOn) { restorePass(); return; }  // paused: keep re-asserting the world release for a few seconds, then do nothing
+    if (!g_masterOn) { postLoadReleasePass(); restorePass(); return; }  // paused: v0.3.18 one-shot post-load release, then the restore window
     // v0.3.12: finish a deferred fresh-reset (the re-enable landed while the last session's clear was
     // still queued behind a spawn job). clearWantPass above applied the clear the moment the worker went
     // quiet and collectCreates reaped the creates that landed meanwhile; once every spawn and memory is
@@ -5405,6 +5567,9 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     g_presetJobPending = false;
     g_savedHour = -1;
     g_nextWave = 0;
+    // v0.3.18: a re-init starts with no recorded generator boxes and no pending post-load release.
+    g_holdBoxes.clear();
+    g_loadSeen = false; g_loadReleaseDone = false; g_loadSettleSince = 0;
     g_nextPolice = 0;
     g_nextFire = 0;
     g_savedMaxWanted = -1;
