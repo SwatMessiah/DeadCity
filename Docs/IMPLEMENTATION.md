@@ -3,7 +3,7 @@
 > **Internal doc:** the full feature table, the design rationale and the per-version history of the
 > mod. The user-facing front page is [`../README.md`](../README.md).
 >
-> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.13`** (next `0.3.14`).
+> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.14`** (next `0.3.15`).
 > The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.9 = 0.3.9**,
 > v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`.
 > The single source of the number is the constant `kDeadCityVersion`.
@@ -96,7 +96,7 @@ on-screen menu. See *Standalone build* below; it is the portable build to put on
 | **Wandering Zombies** | The three arcade zombie models (`ag_beuz_m_00/01`, `ag_beuz_f_00` — the ones leonida-undead proved work) wander the streets near you (default **150**, 5–200), arriving in **crowds**: every spawn spot gathers **1–7** of the dead, fanned out a few metres — dead congregate where they fell. They arrive **paced**, never as a flood: 300 at once crashed the game (v2.2; leonida-undead caps its zombie mode at 16 alive, Kerosene's Zombie Mode at 40), so this build tops out at **200** — if it stutters, lower the count. The living count is **always topped up (v3.5)**: paced crowds of 1–7 keep arriving around you from **100–150 m** out up to the Zombie Count, whether Zombie Memory is on or off — and with memory on some of those slots are reserved for the specific dead returning where they fell (see below). Spawned by weight: **40 %** normal male (`ag_beuz_m_00`), **40 %** female (`ag_beuz_f_00`), **20 %** the fat, hulk-like male (`ag_beuz_m_01`) — the rates are settings below. They never flee, fight to the death, and are not knocked over by small impacts — but every death is final and **every corpse falls the leonida way**: a per-frame death pass ragdolls and finishes off any dead zombie the instant it dies, whatever killed it — shot, run over, slammed into a wall (v2.4 only noticed deaths on its 0.5 s poll, so some bodies stood or slid a beat; v2.5's death pass runs every frame); a **moving car** puts one down the same way — and since v2.8 the car's reach is a **box in the car's own space** (whole car plus a metre, bonnet and roof included) and only has to be faster than a crawl (1.5 m/s), so a bumped survivor can no longer ride the bonnet alive until the next hit; a zombie riding a **stopped** car is put down too, and a crawl below 1.5 m/s still just pushes. Get within the **Aggro Radius** (default 15 m) and they attack — but only if they can **see** you: walls and vehicles block their view, moving slowly (crouched or careful) halves how far they notice you, and a zombie that loses sight of you runs to the **last place it saw you** (*Zombie Vision* setting). Switching this on turns *Empty Streets* on automatically. **Killed zombies stay**: the body lies on the ground where it fell (dead bodies never get up for noise and are never swept). Bodies pile up — past **25 corpses** the oldest are removed, and any body older than **90 s** goes regardless; *Clear My Spawns*, switching the addon off, *Turn Everything Off* or a restart removes them all at once. |
 | **Zombie Memory** | *(v2.4, default on)* The dead belong to **places, not to you**: a zombie past **330 m** is disabled into a **record** — its last position, its model, whether it fell there — and re-enabled **at that exact spot** when you come back within **280 m**, out of sight **when it matters**: a record you are watching **up close** (within 80 m) waits until you look away, for up to 15 s after it fell asleep; past that a re-enabled zombie is a speck and may materialise in view without being seen — an unbounded gate never fired on an open street and the city drained into memories that never came back (the v2.5 "no zombies are coming" fix). Bodies stay where they fell **across the whole city** — return and they are re-laid exactly there, under the same 25-corpses / 90 s rules. **Enabling fills the area around you** (v2.6): four close knots (20–70 m) of 2–5 each appear at once — pre-aged, so they do not wait out of sight — plus two far knots (70–140 m) of 3–8 that wait like any other memory; the Zombie Count cap and the recall pacing keep it from being a flood. Clear a corner and it **stays cleared**: move 150 m+ and fresh **knots — up to two, of 3–10 each** (v3.0) — form on the **~100-150 m ring (100–150 m ahead)**, out of sight (v0.3.13: the ring moved in to 100-150 m so the ped models actually stream and the dead are visible) — you have to travel to find new dead. Up to **300** places are remembered; past that the farthest memory is forgotten. Switch it off and the dead are not remembered at all: anything past **330 m** is simply gone and never returns (the living count is still topped up either way). Memories last the session — a game restart starts a fresh city. |
 | **Zombie Regrowth** | *(v2.4, default **off**)* A cleared area slowly gets new dead: while nothing is known within **280 m** of you, **1–3** fresh zombies form out of sight on the **~100-150 m ring (100–150 m)** every **2 minutes**. Off by default — with it off the city stays depleted wherever you cleared it until you move on (*Zombie Memory*) or shoot (*Dynamic Waves*). |
-| **Zombie Count / Aggro Radius / Zombie Speed** | 5–200 zombies (default **150**) — the cap on how many may be **out at once** — the living count is always topped up to it (v3.5), and with *Zombie Memory* on some slots are held for the specific dead returning; the dead arrive in paced knots and this build tops out at 200 — 300 at once crashed it (v2.2); if it stutters, lower this. 5–50 m aggro, line-of-sight detection toggle (default on, *Zombie Vision* above), *Shamble / Slow / Walk* pace (saved). |
+| **Zombie Count / Aggro Radius / Zombie Speed** | 5–200 zombies (default **150**) — the cap on how many may be **out at once** — the living count is always topped up to it (v3.5), and with *Zombie Memory* on some slots are held for the specific dead returning; the dead arrive in paced knots and this build tops out at 200 — 300 at once crashed it (v2.2); if it stutters, lower this. **NOTE (0.3.14):** the game stops one script at the peds it owns (~120 documented, refusals at ~143-148 on this build), so the mod caps its **total** owned peds (living + corpses + in-flight creates) at **110** (`kPedOwnBudget`) — a Zombie Count above that reads as *"110 of 150"* and is the game's limit, not a bug (pushing past it crashed the game at 123/148 owned mission peds and blacklisted all three zombie models). 5–50 m aggro, line-of-sight detection toggle (default on, *Zombie Vision* above), *Shamble / Slow / Walk* pace (saved). |
 | **Male / Female / Fat Male Zombie Rate** | Spawn weight per model, in percent (default 40 / 40 / 20, saved; 0–100, step 5). They are relative weights: 40/40/20 means 40 % male, 40 % female, 20 % fat. **0 % switches a model off** (e.g. Fat Male at 0 hides the hulk entirely); all three at 0 falls back to a uniform pick. Applies to waves too. |
 | **Hear Shots / Noise Radius** | Gunshots **you** fire — and the **horn** you sound in a vehicle (v3.3) — within earshot (default **250 m**, the longest of the three noise radii, so a sound anywhere in the city already draws them) make nearby zombies stop and run towards the noise; they go back to wandering once they arrive or the excitement dies down. (saved) |
 | **Engine Noise / Engine Radius** | Driving is noise: zombies within the **Engine Radius** (default 180 m) of your *moving* vehicle stop wandering and run towards it — they chase the car wherever it goes and attack it once you are inside the Aggro Radius. Parked or crawling makes no draw; a zombie already attacking is left to it. (saved) |
@@ -825,6 +825,50 @@ Implementation notes, for anyone reading the source:
   rebuilt clean first try, `dumpbin /exports` clean (3 names), both binaries carry `0.3.13`; only
   `DeadCity.asi` shipped to the game folders (`G:\Vodka-v0.8.1\mods\`,
   `G:\Larp-v1.4-rc.2-windows\mods\`), the standalone stays a release artifact in `output\`.
+
+- **The per-script ped-ownership cap (v0.3.14)**: the owner's 0.3.13 session — *"now it crashed short
+  after enabling, maybe to much / fast spawn at the beginning? check logs i thknk its just because to
+  much zombies spawning at once"*. The logs proved it and ViceHook 0.27.0 named it: the create
+  refusals decode to **"this script already owns 143 peds, the most the game lets one script own"**
+  (then 148). GTA VI stops a **single script** at the peds it owns as mission entities — ViceHook's own
+  SDK (`main.h`) documents the stop at ~120 owned peds / 98 vehicles on this build (300+/180 only after
+  releasing with `SET_PED_AS_NO_LONGER_NEEDED`) — and Dead City issues **every** create from one script
+  thread (the worker fiber), so that per-thread cap is the binding limit. The owner's Zombie Count of
+  150 (+ up to 25 corpses) sits past it.
+  - **What 0.3.13 did wrong:** the creates were refused at the cap, and the collector counted every
+    refusal against the model (`noteFail` → 3-strike blacklist). `noteFail`'s congestion window
+    (`kRefuseWindow` 5 s since the last good spawn) does **not** cover this — something else (a car) is
+    always landing during the enable prefill, so the window keeps refreshing and the refusals look like
+    the model's own problem. All **three** zombie models were blacklisted within ~20 s and the recall
+    path discarded the memories ("recall: ag_beuz_* refused 3x — memory forgotten"). Two crashes
+    (`0x80000003` at the same `larp-image` offset) landed at **123** and **148** owned mission peds,
+    both minutes into the enable fill with 100 mission vehicles — the crash class tracks the owned-ped
+    count, and the ped pool was **not** full at crash (207/600), so ownership — not the pool — is the
+    limit. Slowing the enable burst alone was not enough (the 14:14 crash was at 2m21s with 123 peds):
+    the **total** had to be capped.
+  - **The fix:** new `kPedOwnBudget` **110** and `ownedPeds()` (= `aliveZoms() + g_zomsDown +
+    pendingZoms()` — living + corpses + creates still in flight; pure list arithmetic, no natives, safe
+    on the hot path; a forward declaration sits above the collector because it reads `ownedPeds()`).
+    110 sits comfortably under the documented ~120 stop and the observed ~123 crash. **Every** zombie
+    spawn path checks it before issuing: `spawnZomBatch` / `spawnWaveBatch` (outer + inner crowd loops)
+    and `recallBatch`'s cap check all gained `ownedPeds() < kPedOwnBudget` (in-flight creates count
+    because they become owned peds the moment they land, so no double-count is needed). A refusal while
+    the script is near the budget (`ownedPeds() >= kPedOwnBudget - 8`) is **the game's cap, not the
+    model's**: the collector's refusal branch skips `noteFail` for the three ped kinds (`pedCap`), and
+    the three synchronous `spawnPedT` fallbacks (fresh / wave / recall) only count `m->fails` when
+    `ownedPeds() < kPedOwnBudget - 8`. The async recall path already re-inserts its record on a refusal
+    (`g_recs.push_back(p.zrec)`), so a memory is never lost to a capacity refusal — it is kept for a
+    later pass. The Zombie Count setting still caps the **living** count; this caps what the one script
+    may own, so the status can read *110 of 150* — the game's limit, documented as a known limitation.
+    110 is still far beyond what a zombie game needs (leonida-undead runs 16, Kerosene's Zombie Mode 40).
+  - **Not pursued:** raising the cap by releasing ownership (`SET_PED_AS_NO_LONGER_NEEDED`, which the
+    ViceHook docs say lifts it to 300+) — its interaction with mission-entity status is unproven and
+    risky; the budget is the safe, sufficient fix. Spreading creates across multiple script threads was
+    also considered and rejected as too large a change for the benefit.
+  - Version **0.3.14**; both builds rebuilt clean first try, `dumpbin /exports` clean (3 names on the
+    addon, none on the standalone), both binaries carry `0.3.14`; only `DeadCity.asi` shipped to the
+    game folders (`G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\`), the standalone stays a
+    release artifact in `output\`.
 
 ---
 

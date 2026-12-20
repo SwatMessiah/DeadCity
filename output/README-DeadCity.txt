@@ -1,5 +1,5 @@
 ================================================================================
- DEAD CITY 0.3.13 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
+ DEAD CITY 0.3.14 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
 ================================================================================
 
  VERSIONING: the mod is pre-1.0. The version markers in the source and the older
@@ -35,6 +35,34 @@ EVER RESPOND: the parked police cars are loot only, the wanted level is
 kept at zero and random cops never spawn while the addon is on.
 
 
+--------------------------------------------------------------------------------
+ WHAT IS NEW IN 0.3.14 (2026-12-20) - the per-script ped cap (the zombie-crash fix)
+--------------------------------------------------------------------------------
+  * THE HORDE IS CAPPED BY THE GAME, NOT JUST BY YOUR SETTING. The report: "now
+    it crashed short after enabling, maybe to much / fast spawn at the beginning?
+    check logs i thknk its just because to much zombies spawning at once". The
+    logs proved it: ViceHook 0.27.0 decoded the create refusals - "this script
+    already owns 143 peds, the most the game lets one script own" (then 148).
+    GTA VI stops a SINGLE script at the peds it owns as mission entities (~120
+    documented in ViceHook's own SDK; the refusal lands at ~143-148 on this
+    build), and Dead City issues every create from ONE script thread. A Zombie
+    Count of 150 (+ up to 25 corpses) sits past that ceiling.
+  * WHAT WENT WRONG ON 0.3.13: the creates were refused at the cap, and the
+    refusals were counted as MODEL failures - all three zombie models got
+    blacklisted within ~20 s ("recall: ag_beuz_* refused 3x - memory forgotten")
+    and the memories were discarded. Two crashes (0x80000003 at the same
+    larp-image offset) landed at 123 and 148 owned mission peds, both minutes
+    into the enable fill - the crash class tracks the owned-ped count.
+  * THE FIX: Dead City now keeps its TOTAL owned peds - living + corpses +
+    creates still in flight - at or below 110 (kPedOwnBudget), comfortably under
+    the documented ~120 stop and the observed ~123 crash. Every zombie spawn
+    path (fresh, wave, recall) checks the budget before issuing, and a refusal
+    while near the budget is NEVER counted against the model (no blacklist) and
+    never loses a memory (the recall record is re-inserted for a later pass).
+    The Zombie Count setting still caps the LIVING count; this caps what the one
+    script may own. 110 is still far beyond what a zombie game needs (leonida
+    runs 16, Kerosene's Zombie Mode 40).
+  * The status can now read "110 of 150" - that is the game's limit, not a bug.
 --------------------------------------------------------------------------------
  WHAT IS NEW IN 0.3.13 (2026-12-20) - the load-safe disable + the spawn throttle
 --------------------------------------------------------------------------------
@@ -528,10 +556,15 @@ ZOMBIES
                         until you move on (Zombie Memory) or shoot (Dynamic
                         Waves).
   Zombie Count ........ 5..200, default 150 — the cap on how many
-                        zombies may be OUT AT ONCE. The living count is always
-                        topped up to it (v3.5), and with Zombie Memory on some
-                        slots are held for the specific dead returning. Waves
-                        count against it.
+                        zombies may be OUT AT ONCE. NOTE (0.3.14): the game
+                        stops ONE script at the peds it owns (~120-148 on this
+                        build), so the mod caps its TOTAL owned peds - living +
+                        corpses + in-flight creates - at 110. A Zombie Count
+                        above that reads as "110 of 150" and is the game's
+                        limit, not a bug (see WHAT IS NEW IN 0.3.14). The
+                        living count is always topped up to it (v3.5), and with
+                        Zombie Memory on some slots are held for the specific
+                        dead returning. Waves count against it.
                         The cap stands at 200 — 300 at once crashed it (v2.2)
                         and arrivals stay paced — but on a slow machine drop
                         this.
@@ -689,6 +722,14 @@ STATUS
   water; the living zombie count is topped up on the ~100-150 m ring (0.3.13; was
   230-270 m, so the models actually stream and the dead are visible); and the memories you left behind return exactly where they fell. Move a
   little and watch the counts under Status.
+* Zombies stop near 110 even with Zombie Count 150 (0.3.14): NOT a bug. The game
+  stops one script at the peds it owns as mission entities (~120 documented, the
+  refusal lands at ~143-148 on this build), and Dead City issues every create from
+  one script thread - so it caps its TOTAL owned peds (living + corpses + in-flight)
+  at 110 to stay clear of the crashes that limit caused (two identical crashes at
+  123 and 148 owned mission peds). The old behaviour - pushing past the cap - is
+  what blacklisted all three zombie models and crashed the game minutes into the
+  enable fill. See WHAT IS NEW IN 0.3.14.
 * Cars in extreme LOW POLY that disappear when you hit them (v3.7 and earlier):
   those are ViceHook spawn tasks that timed out at 300 frames and completed
   LATER - a car appeared that no Dead City list ever got, was never made a mission

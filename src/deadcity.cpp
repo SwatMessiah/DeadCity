@@ -266,7 +266,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.13";
+const char kDeadCityVersion[] = "0.3.14";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -918,6 +918,20 @@ const double kCorpseAge = 90.0;
 // the ceiling must never sit below the setting's max. v2.5 raised 100 -> 200 on the owner's ask
 // for a livelier city (2026-12-18): the paced arrival and the wider ring of v2.3 are what hold.
 const int kZomHardCap = 200;
+// v0.3.14: the game's PER-SCRIPT ped-ownership ceiling — the real limit on how many zombies Dead City
+// can keep. Every create Dead City issues comes from ONE script thread (the worker fiber), and the game
+// stops a single script at the peds it owns as mission entities. ViceHook 0.27.0 refuses past it with
+// "this script already owns 143/148 peds, the most the game lets one script own" (owner's 2026-12-20
+// log), and its SDK (main.h) documents the stop at ~120 owned peds / 98 vehicles on this build. The
+// owner's Zombie Count of 150 (+ up to 25 corpses) sits past that ceiling: the creates get refused, the
+// refusals were counted as MODEL failures (blacklisting all three zombie models and discarding the
+// memories — "recall: ag_beuz_* refused 3x — memory forgotten"), and the two 0x11E63C4 crashes (123 and
+// 148 owned mission peds, both ~2-3 min into the enable prefill, 100 mission vehicles) track the
+// owned-ped count. So Dead City now keeps its TOTAL owned peds — living + corpses + creates in flight —
+// at or below this budget: comfortably under the documented ~120 stop and the observed ~143-148 refusal,
+// and under the ~123 crash. The Zombie Count setting still caps the LIVING count; this caps what the one
+// script may own. (Owner, 2026-12-20: "crashed short after enabling ... to much zombies spawning at once".)
+const int kPedOwnBudget = 110;
 // ---------------------------------------------------------------- zombie memory (v2.4)
 // The dead belong to places, not to the player (owner, 2026-12-17): "track / store the last
 // position + model of each zombie that's too far away -> disable it, and if the player comes
@@ -2567,6 +2581,7 @@ void adoptBlockRecallProp(Entity e, const Pending& p) {
 }
 
 // ---------------------------------------------------------------- the collector (runs on the tick)
+int ownedPeds();  // v0.3.14: defined below with aliveZoms(); the collector's refusal guard reads it
 void collectCreates() {
     int late = 0;
     for (size_t i = 0; i < g_pending.size();) {
@@ -2606,7 +2621,15 @@ void collectCreates() {
             continue;
         }
         if (refused || !ent.valid()) {
-            if (p.model) noteFail(failsOf(p), p.model->name, kindName(p.kind));
+            // v0.3.14: a zombie-ped refusal while the script is at/near its ped-ownership budget is the
+            // GAME'S cap, not the model's — counting it is what blacklisted all three zombie models on
+            // the owner's 0.3.13 session. noteFail's congestion window does NOT cover this (something
+            // else is always landing during the enable prefill, so the window keeps refreshing), so the
+            // budget is checked here directly. This create was just erased from g_pending and was never
+            // owned (it was refused), so ownedPeds() is the accurate current count.
+            const bool pedCap = (p.kind == CK_ZOM_FRESH || p.kind == CK_ZOM_WAVE || p.kind == CK_ZOM_RECALL)
+                                && ownedPeds() >= kPedOwnBudget - 8;
+            if (p.model && !pedCap) noteFail(failsOf(p), p.model->name, kindName(p.kind));
             // The memories come back: a refused recall re-inserts its record for a later pass. The
             // spawn sites consumed the record at ISSUE time (exactly like the old synchronous code
             // consumed it on success); a refusal is the only path that puts it back. A roadblock's
@@ -3329,12 +3352,21 @@ int aliveZoms() {
     return n;
 }
 
+// v0.3.14: the peds this script currently OWNS — living + corpses + creates still in flight. The game
+// stops one script at the peds it owns as mission entities (~120 documented, ~143-148 observed on the
+// owner's build), so every zombie spawn path keeps this at or below kPedOwnBudget. In-flight creates
+// count because they become owned peds the moment they land. Pure list arithmetic (no natives) — safe
+// on the hot path; the spawn jobs are paced, so the O(g_zoms + g_pending) scan is negligible.
+int ownedPeds() {
+    return aliveZoms() + g_zomsDown + pendingZoms();
+}
+
 void spawnZomBatch(int budget) {
     if (!g_masterOn || !g_zombiesOn) return;  // paused or toggled off while this job was queued: spawn nothing
     warmModels();  // v0.3.9: the model preload (one-time; this fiber may WAIT)
     int alive = aliveZoms();   // bodies of the killed don't count against the caps
     int misses = 0;            // consecutive spots that could not be ground-snapped
-    for (int i = 0; i < budget && alive < kZomHardCap;) {
+    for (int i = 0; i < budget && alive < kZomHardCap && ownedPeds() < kPedOwnBudget;) {  // v0.3.14: the per-script ped-ownership budget
         if (!g_masterOn) return;  // v3.1: paused mid-batch
         // v0.3.9: the create system is busy — stop this batch (the collector reaps soon and the next
         // job tops up). Checked HERE, at the outer loop, so it cannot spin: the inner crowd loop
@@ -3370,7 +3402,7 @@ void spawnZomBatch(int budget) {
         // A crowd, not a lone zombie: 1..7 of them gather at this one spot — the first on it, the
         // rest fanned out a few metres around, each ground-snapped. Dead congregate where they fell.
         const int crowd = rndInt(1, 7);
-        for (int j = 0; j < crowd && i < budget && alive < kZomHardCap; ++j, ++i) {
+        for (int j = 0; j < crowd && i < budget && alive < kZomHardCap && ownedPeds() < kPedOwnBudget; ++j, ++i) {  // v0.3.14: ped-ownership budget
             if (!g_masterOn) return;  // v3.1: paused mid-crowd
             ZModel* m = pickZom();
             if (!m) {
@@ -3403,7 +3435,10 @@ void spawnZomBatch(int budget) {
             }
             Ped out{};
             if (!spawnPedT(m->key, pos, heading, &out)) {
-                if (!g_spawnStalled && ++m->fails == 3) queueMsg(KEROSENE_LOG_INFO, "spawnPed refused %s (blacklisted)", m->name);
+                // v0.3.14: a refusal while the script is near its ped-ownership budget is the GAME'S cap,
+                // not the model's — counting it is what blacklisted all three zombie models on the owner's
+                // 0.3.13 session. Only a genuine model failure (owned peds still below the budget) counts.
+                if (!g_spawnStalled && ownedPeds() < kPedOwnBudget - 8 && ++m->fails == 3) queueMsg(KEROSENE_LOG_INFO, "spawnPed refused %s (blacklisted)", m->name);
                 continue;
             }
             keepZom(out);
@@ -3445,7 +3480,7 @@ void spawnWaveBatch(int budget) {
     int spawned = 0;
     int alive = aliveZoms();  // bodies of the killed don't count against the caps
     int misses = 0;
-    for (int i = 0; i < budget && alive < kZomHardCap;) {
+    for (int i = 0; i < budget && alive < kZomHardCap && ownedPeds() < kPedOwnBudget;) {  // v0.3.14: the per-script ped-ownership budget
         if (!g_masterOn) return;  // v3.1: paused mid-batch
         if (createPipeOk() && createCapFull()) break;  // v0.3.9: create system busy
         const Ped p = me();
@@ -3475,7 +3510,7 @@ void spawnWaveBatch(int budget) {
         misses = 0;
         // Waves arrive in knots, not a scattered line: 1..7 of the dead gather at each spot.
         const int crowd = rndInt(1, 7);
-        for (int j = 0; j < crowd && i < budget && alive < kZomHardCap; ++j, ++i) {
+        for (int j = 0; j < crowd && i < budget && alive < kZomHardCap && ownedPeds() < kPedOwnBudget; ++j, ++i) {  // v0.3.14: ped-ownership budget
             if (!g_masterOn) return;  // v3.1: paused mid-crowd
             ZModel* m = pickZom();
             if (!m) {
@@ -3507,7 +3542,9 @@ void spawnWaveBatch(int budget) {
             }
             Ped out{};
             if (!spawnPedT(m->key, pos, heading, &out)) {
-                if (!g_spawnStalled && ++m->fails == 3) queueMsg(KEROSENE_LOG_INFO, "waves: spawnPed refused %s (blacklisted)", m->name);
+                // v0.3.14: a refusal near the ped-ownership budget is the GAME'S cap, not the model's —
+                // counting it blacklisted all three zombie models on the owner's 0.3.13 session.
+                if (!g_spawnStalled && ownedPeds() < kPedOwnBudget - 8 && ++m->fails == 3) queueMsg(KEROSENE_LOG_INFO, "waves: spawnPed refused %s (blacklisted)", m->name);
                 continue;
             }
             keepZom(out);
@@ -3971,7 +4008,7 @@ void recallBatch(int budget) {
         if (r.dead) {
             if (g_zomsDown >= kMaxCorpses) { ++i; continue; }  // the ground is full of bodies: this memory waits
         } else {
-            if (alive >= g_zombieCount || alive >= kZomHardCap) break;  // the global cap: memories wait
+            if (alive >= g_zombieCount || alive >= kZomHardCap || ownedPeds() >= kPedOwnBudget) break;  // the global cap + the per-script ped budget (v0.3.14): memories wait
         }
         // The bounded out-of-sight gate (v2.5): a CLOSE, FRESH record waits until its line of
         // sight is blocked; anything older than kRecWaitMax or beyond kRecPopR re-enables now —
@@ -4011,13 +4048,18 @@ void recallBatch(int budget) {
         }
         Ped out{};
         if (!spawnPedT(m->key, at, heading, &out)) {
-            if (!g_spawnStalled && ++m->fails == 3)
+            // v0.3.14: a refusal while the script is near its ped-ownership budget is the GAME'S cap,
+            // not the model's — counting it is what blacklisted all three zombie models and discarded
+            // the memories on the owner's 0.3.13 session ("recall: ag_beuz_* refused 3x — memory
+            // forgotten"). Only a genuine model failure (owned peds still below the budget) counts, and
+            // a capacity refusal always keeps the record for a later pass.
+            if (!g_spawnStalled && ownedPeds() < kPedOwnBudget - 8 && ++m->fails == 3)
                 queueMsg(KEROSENE_LOG_INFO, "recall: %s refused 3x — memory forgotten", m->name);
             if (m->fails >= 3) {
                 dropRec(i);
                 continue;  // consumed with the blacklist: do NOT advance i
             }
-            ++i;  // a transient failure keeps the record for a later pass
+            ++i;  // a transient / capacity failure keeps the record for a later pass
             continue;
         }
         dropRec(i);  // consumed — do NOT advance i, the next record shifted into it
