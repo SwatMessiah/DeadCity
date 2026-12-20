@@ -5,6 +5,8 @@ hanging open, abandoned traffic frozen mid-rush, driverless police roadblocks, a
 horde that hears your running, your engine and your gunshots. The cars and the dead belong to
 *places*: drive away and come back, and the same city is still there.
 
+![Dead City screenshot: a survivor faces a zombie horde on a foggy street](Docs/screenshot.jpg)
+
 > ### ⚠️ EXPERIMENTAL — CONTAINS BUGS
 > An early mod on a young modding scene. It works — but **expect bugs**: crashes, missing models,
 > odd spawns. Test it, report what breaks, enjoy the apocalypse.
@@ -16,6 +18,9 @@ horde that hears your running, your engine and your gunshots. The cars and the d
 > **Recommended after disabling, to continue playing normally:**
 > **disable the mod → restart GTA VI → LOAD the save you made BEFORE enabling this mod**
 > (not the autosave) — to be sure everything is back to normal.
+>
+> **The game may crash after disabling the mod** — if you want to disable it, the best thing
+> to do is **restart GTA VI** (then load your old save, above).
 
 ---
 
@@ -31,18 +36,14 @@ only one or the city runs twice (double spawns, two menus).
   start the game, then **`F5` → Enable Dead City**. Menu keys: `Up`/`Down` move, `Left`/`Right`
   change, `Enter` acts, `Esc` closes. The game is *not* paused while the menu is open.
 
-**Enable Dead City always starts OFF at every game launch** (its state is deliberately not saved) —
-flip it on every session. Your other settings persist (`mods\Kerosene\addons\local.deadcity\` or
-`DeadCity.ini` beside the standalone `.asi`). **Reset Dead City Settings** factory-resets Dead City
-only; **Clear My Spawns** removes everything the mod made (a spawn still in flight lands first, and
-the game's own adopted parked cars are handed back to the game — door shut, body repaired, left
-where they are).
+**Enable Dead City always starts OFF at every game launch**
 
 ## What it does
 
 - Abandoned Traffic
 - Parked Cars
 - Police Roadblocks
+- Ammo & Weapons inside Police Cars
 - Zombie Hordes
 - Noise Waves
 - Optional Mood
