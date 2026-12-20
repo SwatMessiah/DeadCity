@@ -9,7 +9,7 @@ horde that hears your running, your engine and your gunshots. The cars and the d
 > An early mod on a young modding scene. It works — but **expect bugs**: crashes, missing models,
 > odd spawns. Test it, report what breaks, enjoy the apocalypse.
 >
-> **Version 0.3.9** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
+> **Version 0.3.10** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
 > **Vodka (0.7.7 → 0.8.1)** and **Larp**. Prebuilt binaries: the **Releases** page of this repo.
 > *(Numbering: the mod is pre-1.0. The version markers in the source comments and the older
 > changelog entries keep the old `3.x` numbers of the same work — v3.8 = 0.3.8, v3.9 = 0.3.9.)*
@@ -86,6 +86,12 @@ to pick the new ones up.
   model the game refuses three times **in a row while other spawns are landing** is blacklisted (a
   roadblock may end up car-only); refusals during pure congestion are not counted, and the blacklist
   self-heals so a model refused during a flood gets another chance.
+  **0.3.10:** a create that stalls is watched but **no longer counts against the in-flight cap**, so a
+  batch of stuck creates cannot starve the other spawn kinds (the old shared cap let a few stalled
+  parked/zombie creates block abandoned traffic at "0 of N" for minutes).
+- **Loading a save right after disabling is now safe** (0.3.10). While a load/transition is in
+  progress the mod calls **no game natives at all** and goes silent until the world settles — this is
+  the fix for the *enable → disable → load* crash.
 - **Rare pop-in** when a distant memory re-enables in view (a deliberate trade-off).
 - **The whistle needs a pad** (aim + Y/triangle); no keyboard fallback.
 - **Overlaps Kerosene's own options** (density / weather): running both is harmless but redundant.
@@ -105,7 +111,9 @@ Open `ViceHook.log` (next to `ViceHook.dll`) first — it says what loaded and w
 | Cars in low detail that vanish when hit | A timed-out spawn orphan. 0.3.9 reaps every create itself (adopts or removes it), so these should be gone — if you still see one, report it with the log. |
 | Stutter while driving | 0.3.8 removed the heavy per-frame work (the 120 ms ticks) and 0.3.9 keeps the tick light while spawning async. If your machine still struggles, lower the counts: the sweep and the spawn caps are the cost. |
 | No zombies / no cars after driving away | The living count is always topped up on the ~250 m circle through the async pipeline — drive a little and watch the **Status** rows. A "· N remembered" count is dead asleep in the world, waiting to return where it fell. |
-| World empty after disabling | Load your last save (instant), or drive a little and give it ~20 s. |
+| Abandoned traffic stuck at "0 of N" | The log's `traffic: … alive + … in flight of N (cap …)` line says why: if the cap is full the spawns are waiting on a drowned create system (0.3.10 keeps stalled creates from blocking this), if the cap has room the blocker is placement or the model table. Report the log. |
+| World empty after disabling | Load your last save (instant, and safe since 0.3.10), or drive a little and give it ~20 s. |
+| Crash on *enable → disable → load* | Fixed in 0.3.10: the mod now goes silent during any load/transition (`Dead City: load/transition detected` in the log). If it still crashes, report the log with the crash. |
 
 ## Building from source
 

@@ -3,9 +3,9 @@
 > **Internal doc:** the full feature table, the design rationale and the per-version history of the
 > mod. The user-facing front page is [`../README.md`](../README.md).
 >
-> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.9`** (next `0.3.10`).
-> The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.8 = 0.3.8**,
-> v3.9 = 0.3.9, v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`.
+> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.10`** (next `0.3.11`).
+> The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.9 = 0.3.9**,
+> v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`.
 > The single source of the number is the constant `kDeadCityVersion`.
 
 A [Kerosene](https://github.com/ACDevkit/Kerosene) addon for **GTA VI** (Xbox build 1.0.2.1, offline
@@ -672,6 +672,41 @@ Implementation notes, for anyone reading the source:
     `g_pending`/`g_presetQ`/`g_presetJobPending`. In-flight roadblocks need **no separate count** — a
     block is pushed to `g_blocks` at issue time, so `g_blocks.size()` already counts it; `vissue` does not
     wait, so the `g_blocks.pop_back()` that undoes an un-issued empty roadblock-recall record is safe.
+- **The load-safe disable + the traffic-starvation fix (v0.3.10)**: two owner reports on the 0.3.9
+  install (Vodka 0.8.1, ViceHook 0.20.0). **(1)** *"when i enable deadCity and disable it and then LOAD
+  my last SAVE the game crashes"* — and the owner's controlled test settled the attribution: DeadCity
+  enabled → disabled → **load** crashes (`0x80000003` in game script code, a recurring identical stack in
+  `crashes.log`), Kerosene **alone** loads fine. The crash window is the **20 s restore window**: the
+  disable (`handBack`) arms `g_restoreUntil = now + 20`, and `restorePass` re-asserts `releaseWorld` +
+  `policeGive` **every second** while it is armed — the owner's crash landed ~18 s after the disable,
+  inside that window, i.e. Dead City was firing world natives **while the game tore the world down to
+  load the save**. The create collector (`collectCreates`, which also drains while paused) was the second
+  native-calling path. **Fix:** `deadCityTick` now probes `DLC::GET_IS_LOADING_SCREEN_ACTIVE()` ||
+  `STREAMING::IS_LOAD_SCENE_ACTIVE()` every frame into `g_loading`; while a transition is in progress it
+  returns right after `g_tNow += dt` + `drainMsgs()` — **no `clearWantPass`, no `collectCreates`, no
+  `restorePass`, no holds, nothing touches the game's natives** until the world settles. `g_tNow` still
+  advances, so no timer pile-up fires the moment the load clears. The transition is logged once
+  (`"Dead City: load/transition detected"`), and `handBack` logs the in-flight create count at the moment
+  of a disable so the report says what was outstanding. (The late-erase pin "leak" at the collector was
+  deliberately **not** changed: unpinning a still-running task is the heap-corruption path ViceHook
+  warned about; the leak is bounded by `kLateMax` and, with the transition gate, Dead City never touches
+  those handles mid-load.) **(2)** *"it says 0 of 150 abandoned traffic why"* — the log showed 16 creates
+  stuck (`"still running after 20 s"`, ×7 traffic ×9 parked) and then **zero** create activity for the
+  rest of the session. Root cause: the in-flight cap was `g_pending.size() >= kCreateMax` (24), which
+  counts **every** outstanding create including the stuck ones — a batch of stalled parked/zombie creates
+  held the cap full for up to `kLateMax` 600 s and **starved every spawn kind** (parked cars still filled
+  because *Keep Original Parked Cars* adopts the game's own parked cars in place, costing no create task —
+  which is exactly why traffic read 0 while parked read fine). **Fix:** new `activeCreates()` counts only
+  the pendings with `lateAt == 0` (actively in flight); `createCapFull()` = `activeCreates() >= kCreateMax
+  || g_pending.size() >= kHardCreateMax` (`kCreateMax + 16`, a hard total bound so a drowned create system
+  cannot accumulate pendings without limit). A create that goes late is **still watched to the end** (no
+  ghost cars) but no longer counts against the cap, so traffic (and every other kind) keeps flowing. All
+  eight cap-check sites swapped to `createCapFull()`/`!createCapFull()`. **Diagnostics added:** a throttled
+  `"traffic: N alive + N in flight of N (cap N active / N total, max N active)"` line whenever a traffic
+  job runs; the sweep log now reports the **found** counts (`"Empty Streets: found N peds / N vehs, removed
+  N"`) every 10 s whether or not anything went, so a collection problem is tellable apart from a rule
+  problem. Version **0.3.10**; both builds rebuilt clean, `dumpbin /exports` clean, only `DeadCity.asi`
+  shipped to the game folders (the standalone stays a release artifact in `output\`).
 
 ---
 

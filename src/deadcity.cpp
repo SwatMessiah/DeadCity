@@ -234,7 +234,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.9";
+const char kDeadCityVersion[] = "0.3.10";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -1523,11 +1523,14 @@ void sweepAmbient() {
         }
         if (deleteEntity(e)) ++n;
     }
-    if (n && g_tNow >= g_nextSweepLog) {
+    // v0.3.10: log the FOUND counts too (not just the deletions), every 10 s whether or not anything
+    // went — the owner's "i still see cars driving around" needs to know if the sweep is not FINDING
+    // the moving traffic (a collection problem) or finding it and keeping it (a rule problem).
+    if (g_tNow >= g_nextSweepLog) {
         g_nextSweepLog = g_tNow + 10.0;
-        char msg[96];
-        snprintf(msg, sizeof msg, "Empty Streets: swept %d ambient entities (%.0f m peds, %.0f m vehicles)",
-                 n, kSweepPedR, kSweepVehR);
+        char msg[128];
+        snprintf(msg, sizeof msg, "Empty Streets: found %d peds / %d vehs, removed %d (%.0f m peds, %.0f m vehs)",
+                 (int)peds.size(), (int)vehs.size(), n, kSweepPedR, kSweepVehR);
         dcLog(KEROSENE_LOG_INFO, msg);
     }
 }
@@ -2121,6 +2124,21 @@ int pendingZoms() {
         if (p.kind == CK_ZOM_FRESH || p.kind == CK_ZOM_WAVE || p.kind == CK_ZOM_RECALL) ++n;
     return n;
 }
+// v0.3.10: the in-flight cap counts ACTIVE creates only. A create still running past kLateSec goes on
+// the late watch list (still reaped when it lands — no ghost cars) but stops counting against the cap,
+// so a batch of stalled creates cannot starve every spawn kind (owner: abandoned traffic stuck at
+// "0 of 150" while parked/zombie creates sat stuck against the shared cap). A hard total cap still
+// bounds the list, so a drowned create system cannot accumulate pendings without limit.
+int activeCreates() {
+    int n = 0;
+    for (const Pending& p : g_pending)
+        if (p.lateAt == 0) ++n;
+    return n;
+}
+const int kHardCreateMax = kCreateMax + 16;
+bool createCapFull() {
+    return activeCreates() >= kCreateMax || (int)g_pending.size() >= kHardCreateMax;
+}
 // The fails cell of a pending's model, whatever the table (Model and ZModel differ in layout —
 // fails sits at a different offset in each — so the zombie kinds are cast back to ZModel*. The
 // pointer itself is the same; only the field offset differs. name/key are at identical offsets.)
@@ -2517,7 +2535,7 @@ void spawnCarBatch(int budget) {
         // The old synchronous spawnVehicleT blocked this fiber up to 300 frames per car at the far
         // bands (the owner's "1 car every few seconds" + the ghost cars); this is the fix.
         if (createPipeOk()) {
-            if ((int)g_pending.size() >= kCreateMax) break;  // the create system is busy: the collector reaps soon
+            if (createCapFull()) break;  // the create system is busy: the collector reaps soon
             Pending q;
             q.kind = CK_CAR_FRESH;
             q.model = m;
@@ -2644,6 +2662,20 @@ bool roadSpot(const Vector3& c, float lo, float hi, Vector3& pos, float& heading
 void spawnTrafficBatch(int budget) {
     if (!g_masterOn || !g_trafficOn) return;  // paused or toggled off while this job was queued: spawn nothing
     warmModels();  // v0.3.9: the model preload (one-time; this fiber may WAIT)
+    // v0.3.10 diagnostic: the owner's "it says 0 of 150 abandoned traffic, why". This fires whenever a
+    // traffic job actually runs, so the log shows the create-system state at that moment — if traffic is
+    // 0 and the cap is full, the spawns are waiting on a drowned create system; if the cap has room, the
+    // blocker is placement (roadSpot) or the model table, and this line says which.
+    static double nextTrafDiag = 0;
+    if (g_tNow >= nextTrafDiag) {
+        nextTrafDiag = g_tNow + 10.0;
+        char msg[128];
+        snprintf(msg, sizeof msg,
+                 "traffic: %d alive + %d in flight of %d (cap %d active / %d total, max %d active)",
+                 (int)g_traf.size(), pendingTraf(), g_trafficCount,
+                 activeCreates(), (int)g_pending.size(), kCreateMax);
+        dcLog(KEROSENE_LOG_INFO, msg);
+    }
     for (int i = 0; i < budget && (int)g_traf.size() + pendingTraf() < 256; ++i) {
         if (!g_masterOn) return;  // v3.1: paused mid-batch
         const Ped p = me();
@@ -2672,7 +2704,7 @@ void spawnTrafficBatch(int budget) {
         heading += rndF(-0.18f, 0.18f);  // a small wobble off the lane: abandoned, not parked in formation
         // v0.3.9: async issue (see spawnCarBatch) — the collector adopts the car when it lands.
         if (createPipeOk()) {
-            if ((int)g_pending.size() >= kCreateMax) break;
+            if (createCapFull()) break;
             Pending q;
             q.kind = CK_TRAF_FRESH;
             q.model = m;
@@ -2805,7 +2837,7 @@ void spawnBlockBatch(int budget) {
         // parts land in a record that exists and the spot is reserved; an empty record whose creates
         // were refused is grace-erased by blockPass. `pipe` is false on a build the pipeline does
         // not know (or a broken token/pin) — then the old synchronous spawns below run instead.
-        const bool pipe = createPipeOk() && (int)g_pending.size() < kCreateMax;
+        const bool pipe = createPipeOk() && !createCapFull();
         bool issuedAny = false;  // v0.3.9: did any part of THIS block go through the pipeline?
         Block b{};
         b.car = Entity{};
@@ -3172,7 +3204,7 @@ void spawnZomBatch(int budget) {
         // v0.3.9: the create system is busy — stop this batch (the collector reaps soon and the next
         // job tops up). Checked HERE, at the outer loop, so it cannot spin: the inner crowd loop
         // breaks out of the outer one via this gate, never leaving `i` un-advanced in a tight loop.
-        if (createPipeOk() && (int)g_pending.size() >= kCreateMax) break;
+        if (createPipeOk() && createCapFull()) break;
         const Ped p = me();
         if (!exists(p)) return;
         const Vector3 c = coords(p);
@@ -3280,7 +3312,7 @@ void spawnWaveBatch(int budget) {
     int misses = 0;
     for (int i = 0; i < budget && alive < kZomHardCap;) {
         if (!g_masterOn) return;  // v3.1: paused mid-batch
-        if (createPipeOk() && (int)g_pending.size() >= kCreateMax) break;  // v0.3.9: create system busy
+        if (createPipeOk() && createCapFull()) break;  // v0.3.9: create system busy
         const Ped p = me();
         if (!exists(p)) return;
         const Vector3 c = coords(p);
@@ -3825,7 +3857,7 @@ void recallBatch(int budget) {
         // v0.3.9: async issue. The record is consumed at ISSUE time (exactly like the old synchronous
         // code consumed it on success) and a COPY rides in the Pending — the collector re-inserts it
         // if the game refuses, so a memory is never lost to a transient refusal.
-        if (createPipeOk() && (int)g_pending.size() < kCreateMax) {
+        if (createPipeOk() && !createCapFull()) {
             Pending q;
             q.kind = CK_ZOM_RECALL;
             q.model = reinterpret_cast<Model*>(m);  // a ZModel* rides in the Model* field (see failsOf)
@@ -3941,7 +3973,7 @@ void vehRecallBatch(int budget) {
         // consumed at issue — a multi-part record is never re-inserted per refused part (that would
         // duplicate the parts that did land); a fully refused build leaves an empty record that
         // blockPass grace-erases, a partial one stays partially built.
-        if (createPipeOk() && (int)g_pending.size() < kCreateMax) {
+        if (createPipeOk() && !createCapFull()) {
             if (r.kind == 2) {
                 Block nb{};
                 nb.car = Entity{};
@@ -3966,7 +3998,7 @@ void vehRecallBatch(int budget) {
                     q.vrec = r;
                     if (vissue(q)) { issuedAny = true; spotPush(at, false, btag); }
                 }
-                for (int k = 0; k < r.nProps && (int)g_pending.size() < kCreateMax; ++k) {
+                for (int k = 0; k < r.nProps && !createCapFull(); ++k) {
                     Pending q;
                     q.kind = CK_BLK_RECALL_PROP;
                     q.model = r.propModel[k];
@@ -4464,6 +4496,17 @@ void handBack() {
     g_nextRestore = g_tNow;  // re-assert on the very next tick, then every second
     dcLog(KEROSENE_LOG_INFO,
           "Dead City: world released — traffic/peds return on their own; re-asserting the release for 20 s");
+    // v0.3.10 diagnostic: how many async creates are still pinned/in flight at the moment of disable.
+    // These are reaped by the collector as they land (deleted, since the city is handed back); if a
+    // load happens right after a disable the transition gate in deadCityTick keeps Dead City off the
+    // game's natives until the world settles. The count tells the crash report what was outstanding.
+    if (!g_pending.empty()) {
+        char msg[112];
+        snprintf(msg, sizeof msg,
+                 "Dead City: disabled with %d create(s) still in flight (%d active) - collector reaps them as they land",
+                 (int)g_pending.size(), activeCreates());
+        dcLog(KEROSENE_LOG_INFO, msg);
+    }
 }
 
 // (Re)apply whatever the current flags say — runs when the master switch goes on. nightOn and
@@ -4817,9 +4860,24 @@ void txtWorld(void*, char* out, uint32_t cap) {
 
 // The per-frame simulation. Identical in both builds: the Kerosene addon's register_tick calls it,
 // the standalone build's main script fiber calls it. dt is the real frame time in seconds.
+// v0.3.10: a save/load (or scene-streaming) transition is in progress. While it is, Dead City calls NO
+// game natives at all — see the gate in deadCityTick below.
+bool g_loading = false;
+
 void deadCityTick(double dt) {
     g_tNow += dt;
+    const bool wasLoading = g_loading;
+    g_loading = DLC::GET_IS_LOADING_SCREEN_ACTIVE() || STREAMING::IS_LOAD_SCENE_ACTIVE();
+    if (g_loading && !wasLoading)
+        dcLog(KEROSENE_LOG_INFO, "Dead City: load/transition detected - going silent until the world settles");
     drainMsgs();
+    // v0.3.10 — the enable -> disable -> LOAD crash fix. The owner's controlled test: DeadCity enabled
+    // then disabled then LOAD crashes (0x80000003 in game script code), Kerosene-alone loads fine. The
+    // 20 s restore window (restorePass) and the create collector were firing world natives while the
+    // game tore the world down to load the save. While a load is in progress Dead City goes completely
+    // silent; everything resumes on the first settled frame. g_tNow still advances above, so no timer
+    // pile-up fires the moment the load clears.
+    if (g_loading) return;
     clearWantPass();  // v3.8: apply any clear the menu asked for, once no spawn job is in flight
     // v0.3.9: the async create pipeline's collector runs on the UI fiber and MUST NOT WAIT — it adopts
     // or deletes finished creates inline (the one WAIT-heavy step, the police preset, is deferred to a

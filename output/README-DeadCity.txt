@@ -1,10 +1,10 @@
 ================================================================================
- DEAD CITY 0.3.9 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
+ DEAD CITY 0.3.10 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
 ================================================================================
 
  VERSIONING: the mod is pre-1.0. The version markers in the source and the older
- entries below keep the old 3.x numbers for the same work: v3.8 = 0.3.8,
- v3.9 = 0.3.9, v3.7 = 0.3.7, v2.9 = 0.2.9.
+ entries below keep the old 3.x numbers for the same work: v3.9 = 0.3.9,
+ v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9.
 
  Empties the streets, parks driverless cars (some of them police or
  military), leaves abandoned traffic standing on the streets like a city
@@ -35,6 +35,27 @@ EVER RESPOND: the parked police cars are loot only, the wanted level is
 kept at zero and random cops never spawn while the addon is on.
 
 
+--------------------------------------------------------------------------------
+ WHAT IS NEW IN 0.3.10 (2026-12-20) - the load-safe disable + the traffic fix
+--------------------------------------------------------------------------------
+  * LOADING RIGHT AFTER DISABLING NO LONGER CRASHES. The controlled test: Dead
+    City enabled, then disabled, then LOAD the last save = crash (an assert inside
+    the game's own script code); Kerosene alone loads fine. The cause: the 20 s
+    "restore window" (which re-asserts the world release after a disable) and the
+    create collector were calling game natives WHILE the game was tearing the world
+    down to load the save. 0.3.10 detects any load / scene transition and makes Dead
+    City go COMPLETELY SILENT - no game natives at all - until the world settles.
+    The log says "Dead City: load/transition detected" when it happens.
+  * ABANDONED TRAFFIC NO LONGER STARVES BEHIND A JAMMED CREATE PIPELINE. The
+    in-flight cap used to count EVERY outstanding create, including ones the game
+    had stalled: a few stuck parked/zombie creates could block abandoned traffic at
+    "0 of 150" for minutes. Now a stalled create is still watched to the end (no
+    ghost cars) but stops counting against the cap, so the other spawn kinds keep
+    flowing. A hard total cap still bounds the list.
+  * MORE DIAGNOSTICS IN THE LOG. "traffic: N alive + N in flight of N (cap ...)"
+    whenever a traffic job runs, "Empty Streets: found N peds / N vehs, removed N"
+    every 10 s (so a collection problem is tellable apart from a rule problem), and
+    the in-flight create count at the moment of a disable.
 --------------------------------------------------------------------------------
  WHAT IS NEW IN 0.3.9 (2026-12-20) — the async spawn pipeline
 --------------------------------------------------------------------------------
@@ -657,6 +678,17 @@ STATUS
     Fixed in v3.2 - the block is tracked from the start and every spawn is
     recorded the moment it lands, so the switch-off clear and the restore
     window always find it. If one still stands, note it and report it.
+  * The game crashed when you enabled Dead City, disabled it, then LOADED
+    your last save (0.3.9 and earlier): the 20 s restore window and the create
+    collector were calling game natives while the game tore the world down to
+    load. Fixed in v0.3.10 - any load / scene transition makes Dead City go
+    completely silent (no game natives) until the world settles; the log says
+    "Dead City: load/transition detected". If it still crashes, report the log.
+  * Abandoned traffic stuck at "0 of N" while parked cars filled (0.3.9 and
+    earlier): the in-flight cap counted EVERY outstanding create, so a few
+    stalled parked/zombie creates blocked traffic for minutes. Fixed in v0.3.10
+    - a stalled create is watched but no longer counts against the cap. The log's
+    "traffic: N alive + N in flight (cap ...)" line shows the state if it happens.
 * Cars used to stack on one spot and burst apart (v2.6 and earlier): the
   road-node snap could put several cars on the same node, and a recalled car
   could be overlapped by a fresh one. Fixed in v2.7 — every placement is now
