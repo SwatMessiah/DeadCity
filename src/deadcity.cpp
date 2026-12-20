@@ -13,6 +13,25 @@
 // switching Parked Cars, Abandoned Traffic, Police Roadblocks, Wandering Zombies or Dynamic Waves
 // on turns Empty Streets on automatically, so no live drivers or pedestrians share the streets.
 //
+// v0.3.15: the ped-ownership leak + the spawn-quality pass (owner, 0.3.14 session: "NO ZOMBIES I SEE
+// 0 ZOMBIES WHEN I DRIVE AWAY", "some cars spawn but like 10m in front of my while driving and i hit
+// the car/roadblock", "MAKE DURE THEY DO NOT SPAWN IN WATER", "when the player makes noise like
+// shooting honk driving, spawn zombies out of sight and they should move towards the sound"). THE LEAK:
+// the game stops a single script at the peds it owns (~120 on this build); 0.3.14 budgeted for it, but
+// ownedPeds() UNDERCOUNTED — the zombie-memory sleep transition and the legacy distance cull erased far
+// peds from g_zoms WITHOUT deleting them, so every zombie the player drove away from stayed owned by the
+// script while the estimate no longer saw it ("this script already owns 148 peds" against a 110 budget).
+// The undercount defeated the budget, the game refused creates, the refusal cascade blacklisted all three
+// models and the horde drained to 0. Both cull paths now DELETE the ped (the recall respawns a fresh one
+// at the recorded spot, so memory and the ownership count agree), and the budget drops 110 -> 96 for
+// margin. Plus: fresh parked/traffic vehicles now have a speed-scaled LANDING-DISTANCE guard (the
+// collector deletes one that landed inside the player's runway instead of popping in on top of him);
+// the steady zombie refiller rejects water like every other placement; the three zombie rates are
+// RELATIVE weights normalized internally to 100% (defaults 50/50/5 — any values the owner types work);
+// and the HORN and the ENGINE now call Dynamic Waves too, so honking and driving spawn fresh dead out of
+// sight that run to the sound (the global Wave Cooldown keeps it from flooding) — previously only
+// gunshots and detection did.
+//
 // v0.3.12: the fresh reset + the adopted-car hand-back (owner, 0.3.11 session: enable -> disable ->
 // enable "SHOULD RESET EVERYTHING NOTHING REMEMBERED NOTHING SPAWNED LIKE A FRESH ENABLE", and
 // "WHEN I DISABLE IT ... RESTORE THE ORIGINAL GAME STATE EXACTLY AS BEFORE ENABLING"). Two fixes.
@@ -266,7 +285,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.14";
+const char kDeadCityVersion[] = "0.3.15";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -713,7 +732,11 @@ ZModel g_zombieModels[] = {
     {"ag_beuz_f_00", 0xCF33E8150110E5C8ULL, 0},
     {"ag_beuz_m_01", 0x45AB7E764CE674A0ULL, 0},
 };
-int g_zomRate[3] = {40, 40, 20};  // percent weights: Male 1 / Female 1 / Male 2 (the fat one)
+// Relative weights (NOT absolute percents): pickZom normalizes them internally to 100%, so any values
+// work — 50/50/5 means ~48% male / ~48% female / ~5% fat, 70/80/30 means ~39%/~44%/~17% (owner,
+// 2026-12-20: "internal it shoukd recalc and output 100% ... when i do like 70,80,30 internal
+// recalculate it to be usable"). Defaults 50/50/5: the fat ag_beuz_m_01 kept rare.
+int g_zomRate[3] = {50, 50, 5};  // Male 1 / Female 1 / Male 2 (the fat one)
 
 uint32_t g_rng = 0x243F6A88u;
 uint32_t rnd() { g_rng ^= g_rng << 13; g_rng ^= g_rng >> 17; g_rng ^= g_rng << 5; return g_rng; }
@@ -928,10 +951,16 @@ const int kZomHardCap = 200;
 // memories — "recall: ag_beuz_* refused 3x — memory forgotten"), and the two 0x11E63C4 crashes (123 and
 // 148 owned mission peds, both ~2-3 min into the enable prefill, 100 mission vehicles) track the
 // owned-ped count. So Dead City now keeps its TOTAL owned peds — living + corpses + creates in flight —
-// at or below this budget: comfortably under the documented ~120 stop and the observed ~143-148 refusal,
-// and under the ~123 crash. The Zombie Count setting still caps the LIVING count; this caps what the one
+// at or below this budget. The Zombie Count setting still caps the LIVING count; this caps what the one
 // script may own. (Owner, 2026-12-20: "crashed short after enabling ... to much zombies spawning at once".)
-const int kPedOwnBudget = 110;
+// v0.3.15: 110 -> 96. The 0.3.14 session proved 110 was correct arithmetic on a WRONG count: ownedPeds()
+// undercounted by ~40 because sleeping/culled peds were erased from g_zoms WITHOUT being deleted, so they
+// stayed owned by the script while the estimate no longer saw them ("this script already owns 148 peds"
+// against a 110 budget). The leak is fixed this release (sleepers and culled peds are now deleted — they
+// were never reclaimed anyway, the recall respawns a fresh ped). 96 keeps a wide margin under the ~120
+// stop and the ~123 crash against any residual estimate gap (a corpse pruned out of the list, a ped the
+// game deleted under us between passes) while still being far beyond leonida's 16 / Kerosene's 40.
+const int kPedOwnBudget = 96;
 // ---------------------------------------------------------------- zombie memory (v2.4)
 // The dead belong to places, not to the player (owner, 2026-12-17): "track / store the last
 // position + model of each zombie that's too far away -> disable it, and if the player comes
@@ -2278,7 +2307,15 @@ bool createCapFull() {
     // (1) the throughput throttle: at most kCreateMax (or kTrickleMax while drowning) creates in flight;
     // (2) the deep-drown hard stop;
     // (3) the hard total bound, a safety net only.
-    const int cap = (g_lateNow >= kLateBackoff) ? kTrickleMax : kCreateMax;
+    // v0.3.15 — the trickle trigger is PROACTIVE now: the moment even ONE create goes late (g_lateNow
+    // >= 1) issuance drops to kTrickleMax, instead of waiting for kLateBackoff (8) to have ALREADY
+    // stalled and pinned. The owner's 0.3.14 log showed 14 late/pinned creates piled up before the old
+    // reactive gate reacted — and a save-load that lands on that pile is what hangs the loader (the
+    // pinned create tasks never complete, the world never settles), the same pile that lands cars late
+    // right in front of the player ("10 m in front of my while driving"). Throttling on the first stall
+    // keeps the pile small; the enable prefill is unaffected (its creates complete in frames, so nothing
+    // goes late while standing still and the cap stays kCreateMax).
+    const int cap = (g_lateNow >= 1) ? kTrickleMax : kCreateMax;
     if (activeCreates() >= cap) return true;
     if (g_lateNow >= kLateBackoff * 3) return true;
     return (int)g_pending.size() >= kHardCreateMax;
@@ -2638,6 +2675,22 @@ void collectCreates() {
             if (p.kind == CK_ZOM_RECALL) g_recs.push_back(p.zrec);
             else if (p.kind == CK_VEH_RECALL) g_vrecs.push_back(p.vrec);
             continue;
+        }
+        // v0.3.15: landing-distance guard (owner, 2026-12-20: "some cars spawn but like 10m in front of
+        // my while driving and i hit the car/roadblock because of this??? can you make the things Spawn
+        // far away!!!"). A fresh vehicle is issued 120 m+ out, but the create task streams for seconds
+        // while the player — biased FORWARD (v0.3.11) — closes the gap, so it lands on top of him. The
+        // safe runway scales with his speed: standing still 8 m is fine (the enable prefill places from
+        // 25 m); at 30 m/s he needs ~70 m to see and avoid it. Anything landing inside that is deleted —
+        // the batch re-issues later. Fresh parked/traffic only: a recall lands where the player drove
+        // back to (that is the whole memory), and roadblocks keep their own spot logic.
+        if (p.kind == CK_CAR_FRESH || p.kind == CK_TRAF_FRESH) {
+            const Ped pp = me();
+            if (exists(pp) && dist(coords(pp), coords(ent)) < 8.f + g_playerSpeed * 2.f) {
+                deleteEntity(ent);  // the pin was released above (done-task), so deleting is safe; the
+                                    // spot cache frees the reserved spot on its next rebuild
+                continue;
+            }
         }
         if (p.model) noteGood(failsOf(p));
         switch (p.kind) {
@@ -3283,9 +3336,12 @@ bool recallCar(const VRec& r) {
 }
 
 // ---------------------------------------------------------------- zombies
-// Weighted pick over the three zombie models — the rate settings are the weights (default 40/40/20,
-// the fat ag_beuz_m_01 rarest). Models the game refused 3x are skipped; with every rate at zero the
-// pick falls back to uniform over the models it still accepts.
+// Weighted pick over the three zombie models — the rate settings are RELATIVE weights, normalized here
+// by picking inside their sum (default 50/50/5, the fat ag_beuz_m_01 rarest). Because the roll is
+// rndInt(0, total-1) over the summed weights, the rates never have to add up to 100: 50/50/5 rolls as
+// ~48/48/5%, 70/80/30 as ~39/44/17% — the owner's "internal recalc and output 100%" is this sum.
+// Models the game refused 3x are skipped (their weight drops out of the total); with every rate at zero
+// the pick falls back to uniform over the models it still accepts.
 ZModel* pickZom() {
     int total = 0;
     for (int i = 0; i < 3; ++i)
@@ -3389,7 +3445,10 @@ void spawnZomBatch(int budget) {
                                       : rndF(100.f, 150.f);  // the ~100-150 m ring (owner, 2026-12-20)
             const float x = c.x + cosf(a) * d, y = c.y + sinf(a) * d;
             float gz;
-            if (groundZ(x, y, c.z + 15.f, &gz) && fabsf(gz - c.z) < 8.f) {
+            // v0.3.15: reject water — the same check zomSpot has (discovery/regrowth/enable-fill). This
+            // refiller had its own inline ring and was missing it, so the steady top-up spawned zombies
+            // into the harbour/sea (owner, 2026-12-20: "MAKE DURE THEY DO NOT SPAWN IN WATER").
+            if (groundZ(x, y, c.z + 15.f, &gz) && fabsf(gz - c.z) < 8.f && !inWater(x, y, gz)) {
                 spot.x = x; spot.y = y; spot.z = gz + 0.2f;
                 placed = true;
             }
@@ -3721,6 +3780,13 @@ void enginePass() {
         z.nextTask = g_tNow;
         z.notifiedAt = g_tNow;
     }
+    // v0.3.15: the engine is noise too — the owner wants driving to DRAW THE DEAD, not just steer the
+    // ones already out: "when the player makes noise like shooting honk driving, spawn zombies out of
+    // sight and they should move towards the sound location". A wave is called on the car's position;
+    // the GLOBAL Wave Cooldown throttles it (maybeWave returns while g_nextWave has not passed), so
+    // continuous driving cannot flood — at most one wave per cooldown no matter how long the drive, and
+    // a shot/horn/detection in the same window uses the same cooldown. Wave Size / Wave Cooldown tune it.
+    if (g_wavesOn && !g_resetPending) maybeWave(pc);
 }
 
 // Running on foot is noise too — the owner's volume ladder: crouching or walking slow stays quiet
@@ -3763,8 +3829,9 @@ void runPass() {
 // clock stays fresh. The horn control is addressed by hash like every other control on this build:
 // joaat("input_vehicle_horn") = 0xFF97CCAD, verified against the known input_attack / input_aim /
 // input_jump hashes. An unknown hash reads FALSE forever (fail safe), so a build without this
-// control simply has no horn draw rather than a wrong one. It does not call Dynamic Waves (only
-// gunshots and detection do).
+// control simply has no horn draw rather than a wrong one. v0.3.15: the horn now also CALLS Dynamic
+// Waves (a wave of fresh dead spawned out of sight, running to the honk) — the owner lists honking
+// among the noises that must spawn the dead, and the global Wave Cooldown keeps it from flooding.
 const Hash kHorn = 0xFF97CCAD;  // joaat("input_vehicle_horn")
 void hornPass() {
     if (!g_hearShots) return;  // the horn is a shot-like signal: the Hear Shots switch governs it
@@ -3782,6 +3849,10 @@ void hornPass() {
         z.nextTask = g_tNow;
         z.notifiedAt = g_tNow;
     }
+    // v0.3.15: the horn is a deliberate, loud signal — the owner lists it among the noises that must
+    // SPAWN the dead, not just steer them: a wave is called on the car's position. The GLOBAL Wave
+    // Cooldown throttles it (the same cooldown a shot or the engine uses), so honking cannot flood.
+    if (g_wavesOn && !g_resetPending) maybeWave(pc);
 }
 
 // ---------------------------------------------------------------- whistle
@@ -4418,6 +4489,17 @@ void managerPass() {
                 r.diedAt = k.diedAt;
                 r.sleptAt = g_tNow;
                 if (r.m) g_recs.push_back(r);  // a zombie without a model cannot be remembered
+                // v0.3.15: the ped itself must GO. The v2.4 design is "ped deleted, record kept" —
+                // leaving the sleeper standing in the world kept the script over the game's per-script
+                // ped-ownership cap while ownedPeds() (g_zoms + corpses + in-flight) no longer saw it.
+                // The owner's 0.3.14 session: "this script already owns 148 peds" against a 110 budget,
+                // because every zombie he drove away from leaked one owned ped here — the undercount
+                // defeated the budget, the game refused creates, and the refusal cascade blacklisted all
+                // three models ("0 zombies when I drive away"). The recall respawns a fresh ped at the
+                // recorded spot, so deleting the sleeper is what keeps memory and the ownership count in
+                // agreement. A record whose model is null is still dropped from the list, ped and all.
+                Ped was = k.p;
+                deleteEntity(was);
                 return true;
             }), g_zoms.end());
             trimRecs(c);
@@ -4425,7 +4507,12 @@ void managerPass() {
             g_zoms.erase(std::remove_if(g_zoms.begin(), g_zoms.end(), [&](const Zom& k) {
                 if (!exists(k.p)) return true;
                 if (k.dead) return false;  // bodies stay where they fell
-                return dist(coords(k.p), c) > 300.f;  // v3.3: was 220 — the spawn ring moved to 230-270
+                if (dist(coords(k.p), c) <= 300.f) return false;
+                // v0.3.15: delete the culled ped — the same ownership leak as the memory path above
+                // (the legacy rule never remembered it, so there is no record to respawn later).
+                Ped was = k.p;
+                deleteEntity(was);
+                return true;
             }), g_zoms.end());
         }
     }
@@ -4858,7 +4945,7 @@ void onWaves(void*, int32_t v) {
     if (!g_masterOn) return;
     if (g_wavesOn) {
         ensureEmpty();
-        dcNotify("Dead City: Dynamic Waves on — gunshots and detection draw the dead");
+        dcNotify("Dead City: Dynamic Waves on — noise (shots, horn, engine) and detection draw the dead");
     } else if (!g_zombiesOn) clearZoms();
 }
 void onZomMemory(void*, int32_t v) {
@@ -4976,7 +5063,7 @@ void resetDefaults() {
     g_psyCap = false;
     g_fogType = 1;       g_carCount = 100;    g_carRadius = 200;    g_carState = 0;
     g_policeRarity = 50; g_trafficCount = 150; g_trafficRange = 1; g_blockCount = 3;    g_zombieCount = 150;
-    g_zomRate[0] = 40;   g_zomRate[1] = 40;   g_zomRate[2] = 20;
+    g_zomRate[0] = 50;   g_zomRate[1] = 50;   g_zomRate[2] = 5;
     g_aggroRadius = 15;  g_noiseRadius = 250; g_engineRadius = 180; g_runRadius = 100; g_whistleRadius = 50;
     g_zombieSpeed = 1;   g_waveSize = 8;      g_waveCooldown = 20;
 }
@@ -5359,9 +5446,10 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
         "and keep chasing while you drive. Within the Aggro Radius they attack the car.",
         g_hearEngines ? 1 : 0, onHearEngines, nullptr), 0, 1);
     g_itWaves = regFeat(api->add_toggle(c, page, "Dynamic Waves",
-        "A gunshot you fire — or a zombie spotting you — calls a wave: more zombies spawn out of sight, 55 to 110 "
-        "metres out and mostly behind you, and run at the noise. A cooldown keeps waves apart. Switches Empty "
-        "Streets on automatically.",
+        "Noise calls the dead: a gunshot you fire, a horn blast, engine noise while driving — or a zombie spotting "
+        "you — spawns a wave out of sight, 55 to 110 metres out and mostly behind you, running at the sound. One "
+        "global cooldown (Wave Cooldown) keeps waves apart whatever the source, so driving cannot flood. Switches "
+        "Empty Streets on automatically.",
         1, onWaves, nullptr));
     g_itPsych = regFeat(api->add_toggle(c, page, "Lock Psychometer",
         "The psychometer is the game's criminal profile: a score from -100 (Psycho) to +10 (Professional) "
@@ -5394,9 +5482,9 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     regSaved(api->add_list(c, page, "Traffic Range", "How far the abandoned traffic extends from you. Tight keeps it close (150-180 m), Normal the standard band (150-200 m), Wide lets it stretch into the distance (150-260 m). Fresh traffic never forms at your feet whatever the range.", kRanges, 3, g_trafficRange, onTrafficRange, nullptr), 2, 1);
     regSaved(api->add_int(c, page, "Roadblock Count", "How many police roadblocks are set up on the streets near you. Each one is a car plus barrier props; none of them ever contains a cop.", g_blockCount, 1, 8, 1, "%d", onBlockCount, nullptr), 1, 3);
     regSaved(api->add_int(c, page, "Zombie Count", "How many zombies may be OUT AT ONCE (default 150, max 200): the living count is always topped up to it, whether Zombie Memory is on or off. The dead arrive in paced knots rather than all at once (300 at once crashed the game in v2.2); if it stutters, lower this.", g_zombieCount, 5, 200, 5, "%d", onZomCount, nullptr), 1, 150);
-    regSaved(api->add_int(c, page, "Male Zombie Rate", "Spawn weight of the normal male zombie (ag_beuz_m_00), in percent. The three rates are weights: 40 / 40 / 20 means 40% male, 40% female, 20% fat.", g_zomRate[0], 0, 100, 5, "%d%%", onZomRateMale, nullptr), 1, 40);
-    regSaved(api->add_int(c, page, "Female Zombie Rate", "Spawn weight of the female zombie (ag_beuz_f_00), in percent — see Male Zombie Rate.", g_zomRate[1], 0, 100, 5, "%d%%", onZomRateFemale, nullptr), 1, 40);
-    regSaved(api->add_int(c, page, "Fat Male Zombie Rate", "Spawn weight of the fat, hulk-like male zombie (ag_beuz_m_01), in percent — kept rare; 0 switches it off entirely.", g_zomRate[2], 0, 100, 5, "%d%%", onZomRateFat, nullptr), 1, 20);
+    regSaved(api->add_int(c, page, "Male Zombie Rate", "Relative spawn weight of the normal male zombie (ag_beuz_m_00). The three rates are RELATIVE weights, normalized internally to 100% — any values work: 50 / 50 / 5 rolls as ~48% male / ~48% female / ~5% fat, and 70 / 80 / 30 as ~39% / ~44% / ~17%.", g_zomRate[0], 0, 100, 5, "%d%%", onZomRateMale, nullptr), 1, 50);
+    regSaved(api->add_int(c, page, "Female Zombie Rate", "Relative spawn weight of the female zombie (ag_beuz_f_00) — see Male Zombie Rate.", g_zomRate[1], 0, 100, 5, "%d%%", onZomRateFemale, nullptr), 1, 50);
+    regSaved(api->add_int(c, page, "Fat Male Zombie Rate", "Relative spawn weight of the fat, hulk-like male zombie (ag_beuz_m_01) — kept rare; 0 switches it off entirely.", g_zomRate[2], 0, 100, 5, "%d%%", onZomRateFat, nullptr), 1, 5);
     regSaved(api->add_int(c, page, "Aggro Radius", "Zombies attack from this distance; they lose interest beyond it.", g_aggroRadius, 5, 50, 1, "%d m", onAggro, nullptr), 1, 15);
     regSaved(api->add_int(c, page, "Noise Radius", "How far a gunshot — and the horn — carries. Default 250 m, the same as the ~250 m zombie spawn ring, so a sound anywhere in the city already draws the dead.", g_noiseRadius, 30, 300, 10, "%d m", onNoise, nullptr), 1, 250);
     regSaved(api->add_int(c, page, "Engine Radius", "How far the sound of your engine carries (default 180 m).", g_engineRadius, 30, 300, 10, "%d m", onEngineRadius, nullptr), 1, 180);
@@ -5607,9 +5695,9 @@ void loadConfig() {
     g_trafficRange = iniGet(L"trafrange", 1);
     g_blockCount = iniGet(L"blockcount", 3);
     g_zombieCount = iniGet(L"zomcount", 150);
-    g_zomRate[0] = iniGet(L"zomrate0", 40);
-    g_zomRate[1] = iniGet(L"zomrate1", 40);
-    g_zomRate[2] = iniGet(L"zomrate2", 20);
+    g_zomRate[0] = iniGet(L"zomrate0", 50);
+    g_zomRate[1] = iniGet(L"zomrate1", 50);
+    g_zomRate[2] = iniGet(L"zomrate2", 5);
     g_aggroRadius = iniGet(L"aggro", 15);
     g_noiseRadius = iniGet(L"noise", 250);
     g_engineRadius = iniGet(L"engradius", 180);
@@ -5697,7 +5785,7 @@ void buildRows() {
     tog("Zombie Vision", "Zombies spot you by line of sight; sneaking halves how far they notice.", &g_zomVision, onZomVision);
     tog("Hear Shots", "Gunshots and the horn draw nearby zombies towards the noise.", &g_hearShots, onHear);
     tog("Engine Noise", "A moving vehicle draws the horde like a gunshot does.", &g_hearEngines, onHearEngines);
-    tog("Dynamic Waves", "A gunshot or a spot calls a wave of the dead.", &g_wavesOn, onWaves);
+    tog("Dynamic Waves", "Noise (shot, horn, engine) or a spot calls a wave of the dead.", &g_wavesOn, onWaves);
     tog("Lock Psychometer", "Pin the criminal-profile score where it stands.", &g_lockPsych, onPsyLock);
     lst("Psychometer Who", "Which character the lock holds.", &g_psyWho, kPsyWhoOpts, 3, onPsyWho);
     { SRow r; r.kind = RK_TEXT; r.label = "Lock Score"; r.desc = "Force the locked score (-100 to +10). Empty = whatever the character has."; g_rows.push_back(r); }
@@ -5712,9 +5800,9 @@ void buildRows() {
     lst("Traffic Range", "How far the abandoned traffic extends.", &g_trafficRange, kTrafficRangeOpts, 3, onTrafficRange);
     nit("Roadblock Count", "How many police roadblocks are set up.", &g_blockCount, 1, 8, 1, "%d", onBlockCount);
     nit("Zombie Count", "How many zombies may be out at once.", &g_zombieCount, 5, 200, 5, "%d", onZomCount);
-    nit("Male Zombie Rate", "Spawn weight of the normal male zombie (%).", &g_zomRate[0], 0, 100, 5, "%d%%", onZomRateMale);
-    nit("Female Zombie Rate", "Spawn weight of the female zombie (%).", &g_zomRate[1], 0, 100, 5, "%d%%", onZomRateFemale);
-    nit("Fat Male Zombie Rate", "Spawn weight of the fat male zombie (%); 0 switches it off.", &g_zomRate[2], 0, 100, 5, "%d%%", onZomRateFat);
+    nit("Male Zombie Rate", "Relative spawn weight of the normal male zombie — the three rates are normalized internally to 100%.", &g_zomRate[0], 0, 100, 5, "%d%%", onZomRateMale);
+    nit("Female Zombie Rate", "Relative spawn weight of the female zombie — see Male Zombie Rate.", &g_zomRate[1], 0, 100, 5, "%d%%", onZomRateFemale);
+    nit("Fat Male Zombie Rate", "Relative spawn weight of the fat male zombie; 0 switches it off.", &g_zomRate[2], 0, 100, 5, "%d%%", onZomRateFat);
     nit("Aggro Radius", "Zombies attack from this distance.", &g_aggroRadius, 5, 50, 1, "%d m", onAggro);
     nit("Noise Radius", "How far a gunshot — and the horn — carries.", &g_noiseRadius, 30, 300, 10, "%d m", onNoise);
     nit("Engine Radius", "How far your engine carries.", &g_engineRadius, 30, 300, 10, "%d m", onEngineRadius);

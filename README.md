@@ -9,7 +9,7 @@ horde that hears your running, your engine and your gunshots. The cars and the d
 > An early mod on a young modding scene. It works — but **expect bugs**: crashes, missing models,
 > odd spawns. Test it, report what breaks, enjoy the apocalypse.
 >
-> **Version 0.3.14** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
+> **Version 0.3.15** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
 > **Vodka (0.7.7 → 0.8.1)** and **Larp**. Prebuilt binaries: the **Releases** page of this repo.
 > *(Numbering: the mod is pre-1.0. The version markers in the source comments and the older
 > changelog entries keep the old `3.x` numbers of the same work — v3.8 = 0.3.8, v3.9 = 0.3.9.)*
@@ -65,7 +65,10 @@ where they are).
   enable fill itself is still all-around. If the game's create system ever stalls, the mod throttles issuance to a trickle
   and lets it catch up instead of forcing spawns into it. 0.3.13 turned the old hard stop into that
   trickle, so a stall slows the flow instead of silencing the pipeline for a minute (0.3.11: the hard
-   stop is what used to jam the whole pipeline and leave the streets empty while driving).
+   stop is what used to jam the whole pipeline and leave the streets empty while driving). **0.3.15:**
+   the throttle is *proactive* — the moment even one create stalls it drops to a trickle instead of
+   waiting for eight, so the pile of half-built creates stays small (that pile is what made cars land
+   late right in front of you, and what could hang a save-load; see Known bugs).
 - **Cars left behind.** Driverless cars — some police or military — and abandoned traffic standing
   in real lanes, engines off, **about three cars in four with a door, bonnet or trunk hanging
   open**. Nothing is locked: ram one and it rolls, take the wheel of any of them. Driverless police
@@ -73,8 +76,10 @@ where they are).
 - **The dead walk.** Zombies see by line of sight (walls and vehicles block it; moving slowly halves
   how far they notice you) and **hear**: running, your engine, gunshots and the horn draw them to
   the sound. Aim with your weapon and press **Y / triangle** to whistle them to where you stood.
-  A gunshot you fire — or a zombie spotting you — can call a **wave** of fresh dead. Every corpse
-  falls and stays where it fell.
+  **Noise calls more dead, not just the ones already out:** a gunshot, a horn blast or engine noise
+  while driving — or a zombie spotting you — spawns a **wave** of fresh zombies out of sight that run
+  to the sound (one global cooldown keeps waves apart whatever the source, so driving cannot flood).
+  Every corpse falls and stays where it fell.
 - **The city remembers.** Distant cars and zombies sleep as *memories* and return exactly where they
   stood when you come back; the living count is always topped up to your setting, with slots held
   back so the specific dead and cars you left behind return too. Fresh dead form on a ~100-150 m ring
@@ -84,8 +89,9 @@ where they are).
 
 Every feature has its own switch and every number its own setting — explained row by row in the
 in-game menu. Key defaults: Parked Car Count 100 · Abandoned Traffic Count 150 · Zombie Count 150
-(setting cap 200, but the game's per-script ped limit holds the horde near **110** — see Known bugs) ·
-Car Radius 200 m · noise radii 250 / 180 / 100 m · waves of 8 every 20 s.
+(setting cap 200, but the game's per-script ped limit holds the horde near **96** — see Known bugs) ·
+Car Radius 200 m · noise radii 250 / 180 / 100 m · waves of 8 every 20 s · zombie mix 50 / 50 / 5
+(male / female / fat — relative weights, normalised internally to 100%, so any values you type work).
 **After a mod update:** saved values override new defaults — press **Reset Dead City Settings** once
 to pick the new ones up.
 
@@ -95,12 +101,16 @@ to pick the new ones up.
 - **The dead are capped by the game, not just by your Zombie Count.** GTA VI stops a single script at
   the peds it owns (~120 documented; the game's own refusal on this build lands at ~143-148). Dead City
   issues every create from one script thread, so it keeps its **total** owned peds — living + corpses +
-  creates in flight — at or below **110** (0.3.14). A Zombie Count above that is a ceiling the game will
-  not let one script reach, so the horde tops out around 110 and the status can read *110 of 150*. This
+  creates in flight — at or below **96** (0.3.15). A Zombie Count above that is a ceiling the game will
+  not let one script reach, so the horde tops out around 96 and the status can read *96 of 150*. This
   is deliberate: pushing past it is what crashed the game (two identical crashes at 123 and 148 owned
   mission peds, both minutes into the enable fill) and what blacklisted all three zombie models when the
-  refusals were misread as model failures. 110 is still far beyond what a zombie game needs (leonida-undead
-  runs 16, Kerosene's Zombie Mode 40).
+  refusals were misread as model failures. 96 is still far beyond what a zombie game needs (leonida-undead
+  runs 16, Kerosene's Zombie Mode 40). **0.3.15 also fixed the count itself:** zombies the player drove
+  away from were being *forgotten* without their ped deleted, so the mod's own owned-ped estimate ran
+  ~40 low, the game hit its real cap anyway, and the refusal cascade drained the horde to **0** — the
+  "no zombies when I drive away" bug. Culled and sleeping peds are now actually deleted (the memory
+  respawns a fresh ped at the recorded spot), so the estimate and the game agree.
 - **Memories are session-only** — a game restart starts a fresh city.
 - **The game's spawn system can still stall under heavy load.** 0.3.9 replaced the old one-at-a-time
   spawning with an async pipeline that fires many creates at once and reaps each one as it finishes,
@@ -126,7 +136,12 @@ to pick the new ones up.
   settles. 0.3.13 closes the remaining race: a disabled-and-idle Dead City now calls **zero** natives
   (the restore window no longer re-fires the world-release burst every second), so loading a save with
   the mod switched off is inert — this is the fix for the *enable → disable → load* crash even with the
-  mod disabled.
+  mod disabled. **0.3.15 — the loading-screen *hang*** (stuck on the spinner, no crash): a load that
+  lands while the mod still has creates in flight could catch the game's loader on half-built create
+  tasks that never complete, so the world never settled. The 0.3.15 proactive throttle (above) keeps
+  that pile of stalled creates small, and the mod issues nothing new during a load. If a load still
+  hangs, report it with `ViceHook.log` — the remaining suspect is how ViceHook pins those create tasks
+  across a world teardown, which is outside this mod.
 - **Rare pop-in** when a distant memory re-enables in view (a deliberate trade-off).
 - **The whistle needs a pad** (aim + Y/triangle); no keyboard fallback.
 - **Overlaps Kerosene's own options** (density / weather): running both is harmless but redundant.
@@ -145,11 +160,12 @@ Open `ViceHook.log` (next to `ViceHook.dll`) first — it says what loaded and w
 | Streets not empty | Check **Empty Streets** and **Sweep Random Events** are on. If the *parked* cars are the issue, that is **Keep Original Parked Cars** doing its job (on by default: only traffic goes) — switch it off to have the mod clear the parked fleet and spawn its own. |
 | Cars in low detail that vanish when hit | A timed-out spawn orphan. 0.3.9 reaps every create itself (adopts or removes it), so these should be gone — if you still see one, report it with the log. |
 | Stutter while driving | 0.3.8 removed the heavy per-frame work (the 120 ms ticks) and 0.3.9 keeps the tick light while spawning async. If your machine still struggles, lower the counts: the sweep and the spawn caps are the cost. |
-| No zombies / no cars after driving away | **Fixed in 0.3.11, hardened in 0.3.13** — the create pipeline used to jam (stalled creates pinned the cap for the whole session) and every spawn kind died while driving; 0.3.13 turned the hard stop into a trickle so a stall only slows spawns. The living count is always topped up on the ~100-150 m ring (0.3.13: zombies moved in from ~250 m so their models actually stream and are visible) and fresh spawns bias toward the way you are driving; drive a little and watch the **Status** rows. A "· N remembered" count is dead asleep in the world, waiting to return where it fell. |
+| No zombies / no cars after driving away | **Fixed in 0.3.11, hardened in 0.3.13 and 0.3.15** — the create pipeline used to jam (stalled creates pinned the cap for the whole session) and every spawn kind died while driving; 0.3.13 turned the hard stop into a trickle so a stall only slows spawns. **0.3.15 fixed the "0 zombies" case:** peds the player drove away from were forgotten without being deleted, so the mod's owned-ped estimate ran ~40 low, the game hit its real cap, and the refusal cascade blacklisted all three zombie models — culled/sleeping peds are now actually deleted. The living count is always topped up on the ~100-150 m ring (0.3.13: zombies moved in from ~250 m so their models actually stream and are visible) and fresh spawns bias toward the way you are driving; drive a little and watch the **Status** rows. A "· N remembered" count is dead asleep in the world, waiting to return where it fell. |
 | Abandoned traffic stuck at "0 of N" | The log's `traffic: … alive + … in flight of N (cap …)` line says why: if the cap is full the spawns are waiting on a drowned create system — 0.3.10 stopped stalled creates from blocking the others, 0.3.11 drains stalls after 75 s, and 0.3.13 throttles a drowning system to a trickle instead of stopping, so this self-heals now. If the cap has room, the blocker is placement or the model table. Report the log. |
-| Zombies stop near 110 even with Zombie Count 150 | Not a bug — the game's per-script ped-ownership limit (0.3.14). One script cannot own more than ~120-148 peds, so the mod caps its total owned peds at 110 to stay clear of the crashes that limit caused. See Known bugs. |
+| Zombies stop near 96 even with Zombie Count 150 | Not a bug — the game's per-script ped-ownership limit (0.3.14, margin raised in 0.3.15). One script cannot own more than ~120-148 peds, so the mod caps its total owned peds at 96 to stay clear of the crashes that limit caused. See Known bugs. |
 | World empty after disabling | **Load your last save** — the instant and reliable way back (safe since 0.3.10, and since 0.3.13 the mod stays fully inert while disabled). Driving a little and waiting ~20 s also works but relies on the game's own reseeding, which is slower. |
 | Crash on *enable → disable → load* | Fixed in 0.3.10 (the mod goes silent during any load/transition, `Dead City: load/transition detected` in the log) and hardened in 0.3.13 (a disabled-and-idle mod calls zero natives — the post-disable restore window no longer re-fires the world-release burst). If it still crashes, report the log with the crash. |
+| Stuck on the loading screen after enable/disable (no crash) | 0.3.15: the mod now throttles create issuance the moment even one create stalls, so the pile of half-built create tasks that could catch the loader is kept small, and it issues nothing during a load. Wait for the `load/transition detected` line, then the world should settle. If it still hangs, report `ViceHook.log` — the remaining suspect is ViceHook pinning create tasks across a world teardown. |
 
 ## Building from source
 

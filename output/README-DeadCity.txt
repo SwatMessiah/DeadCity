@@ -1,5 +1,5 @@
 ================================================================================
- DEAD CITY 0.3.14 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
+ DEAD CITY 0.3.15 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
 ================================================================================
 
  VERSIONING: the mod is pre-1.0. The version markers in the source and the older
@@ -34,6 +34,48 @@ automatically — no live drivers or pedestrians share them), and NO POLICE
 EVER RESPOND: the parked police cars are loot only, the wanted level is
 kept at zero and random cops never spawn while the addon is on.
 
+
+--------------------------------------------------------------------------------
+ WHAT IS NEW IN 0.3.15 (2026-12-20) - the ped-ownership leak, the proactive spawn throttle, noise-spawned waves
+--------------------------------------------------------------------------------
+  * "0 ZOMBIES WHEN I DRIVE AWAY" - FIXED AT THE ROOT. The owned-ped estimate
+    that 0.3.14 added to stay under the game's per-script cap was UNDERCOUNTING:
+    zombies the player drove away from were forgotten (slept into a memory record
+    or culled by distance) WITHOUT their ped being deleted, so every one of them
+    stayed owned by the script while the estimate no longer saw it. The game hit
+    its real cap anyway ("this script already owns 148 peds"), the refusals were
+    misread as model failures, all three zombie models were blacklisted and the
+    horde drained to 0. Both cull paths now DELETE the ped (the memory respawns a
+    fresh ped at the recorded spot, so memory and the ownership count agree), and
+    the budget drops 110 -> 96 for margin under the ~120 stop / ~123 crash.
+  * CARS POPPING IN ~10 M IN FRONT WHILE DRIVING - FIXED. A fresh vehicle is
+    issued 120 m+ out, but its create task streams for seconds while the player
+    (biased FORWARD) closes the gap, so it landed on top of him. New landing-
+    distance guard: the collector deletes a fresh parked/traffic vehicle that
+    lands inside the player's runway (8 m + 2 m per m/s of his speed) instead of
+    adopting it; the batch re-issues later. Recalls and roadblocks keep their own
+    spot logic (a recall lands where you drove back to - that is the memory).
+  * ZOMBIES SPAWNING IN WATER - FIXED. The steady zombie refiller now rejects
+    water like every other placement (zomSpot already did); no more dead on the
+    sea surface.
+  * NOISE NOW SPAWNS THE DEAD, NOT JUST STEERS THEM. The owner: "when the player
+    makes noise like shooting honk driving, spawn zombies out of sight and they
+    should move towards the sound location". Gunshots and detection already called
+    a wave; the HORN and the ENGINE now call it too - a wave of fresh dead spawns
+    out of sight (55-110 m, mostly behind you) and runs to the sound. The GLOBAL
+    Wave Cooldown throttles it whatever the source, so driving cannot flood.
+  * THE SPAWN THROTTLE IS PROACTIVE (the loading-screen hang fix). The old drown
+    gate waited for 8 stalled creates before throttling; the 0.3.14 log showed 14
+    pinned before it reacted - and a save-load landing on that pile could catch the
+    game's loader on create tasks that never complete, so the world never settled
+    (stuck on the loading screen, no crash). Now the moment even ONE create goes
+    late, issuance drops to a trickle, so the pile stays small, and the mod issues
+    nothing at all during a load/transition.
+  * ZOMBIE RATES ARE RELATIVE WEIGHTS, NORMALISED INTERNALLY. The three rate
+    settings (Male / Female / Fat Male) no longer have to add up to 100: the pick
+    rolls inside their sum, so 50/50/5 rolls as ~48/48/5% and 70/80/30 as
+    ~39/44/17%. Defaults are now 50/50/5 (the fat ag_beuz_m_01 kept rare). Press
+    RESET DEAD CITY SETTINGS once to pick the new defaults up.
 
 --------------------------------------------------------------------------------
  WHAT IS NEW IN 0.3.14 (2026-12-20) - the per-script ped cap (the zombie-crash fix)
@@ -559,9 +601,9 @@ ZOMBIES
                         zombies may be OUT AT ONCE. NOTE (0.3.14): the game
                         stops ONE script at the peds it owns (~120-148 on this
                         build), so the mod caps its TOTAL owned peds - living +
-                        corpses + in-flight creates - at 110. A Zombie Count
-                        above that reads as "110 of 150" and is the game's
-                        limit, not a bug (see WHAT IS NEW IN 0.3.14). The
+                        corpses + in-flight creates - at 96 (0.3.15). A Zombie
+                        Count above that reads as "96 of 150" and is the game's
+                        limit, not a bug (see WHAT IS NEW IN 0.3.14 and 0.3.15). The
                         living count is always topped up to it (v3.5), and with
                         Zombie Memory on some slots are held for the specific
                         dead returning. Waves count against it.
@@ -620,7 +662,7 @@ ZOMBIES
                         destination — move off afterwards and they go to
                         that spot, not after you.
   Zombie Speed ........ Shamble / Slow / Walk (default Slow).
-  Dynamic Waves ....... A gunshot you fire — or a zombie spotting you — calls a
+  Dynamic Waves ....... Noise (gunshot, horn, engine, a spot) calls a
                         wave: more zombies (default 8) spawn OUT OF SIGHT, 55
                         to 110 metres out, in knots of 1-7 per spot and about
                         half of them behind you, and run at the noise; up close
@@ -722,11 +764,11 @@ STATUS
   water; the living zombie count is topped up on the ~100-150 m ring (0.3.13; was
   230-270 m, so the models actually stream and the dead are visible); and the memories you left behind return exactly where they fell. Move a
   little and watch the counts under Status.
-* Zombies stop near 110 even with Zombie Count 150 (0.3.14): NOT a bug. The game
+* Zombies stop near 96 even with Zombie Count 150 (0.3.14, value 0.3.15): NOT a bug. The game
   stops one script at the peds it owns as mission entities (~120 documented, the
   refusal lands at ~143-148 on this build), and Dead City issues every create from
   one script thread - so it caps its TOTAL owned peds (living + corpses + in-flight)
-  at 110 to stay clear of the crashes that limit caused (two identical crashes at
+  at 96 to stay clear of the crashes that limit caused (two identical crashes at
   123 and 148 owned mission peds). The old behaviour - pushing past the cap - is
   what blacklisted all three zombie models and crashed the game minutes into the
   enable fill. See WHAT IS NEW IN 0.3.14.
