@@ -1,0 +1,702 @@
+================================================================================
+ DEAD CITY 0.3.8 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
+================================================================================
+
+ VERSIONING: the mod is pre-1.0, so the old 3.8 is now 0.3.8 (the next release is
+ 0.3.9). Older entries below and the version markers in the source keep the old 3.x
+ numbers for the same work: v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9.
+
+ Empties the streets, parks driverless cars (some of them police or
+ military), leaves abandoned traffic standing on the streets like a city
+ abandoned mid-rush (about three cars in four with a door hanging open),
+ sets up driverless police roadblocks (cop and military cars, concrete and
+ barrels, never a cop), looses a wandering zombie horde that hears your
+ running and your gunshots, calls waves of the dead to them, pins your
+ criminal profile where it stands, and — if you want the mood — can lock
+ the world in fog and midnight (night and fog start OFF). The dead AND the
+ cars BELONG TO PLACES (Zombie / Vehicle Memory): leave an area and they
+ are remembered — come back and the same dead and the same cars are still
+ there, bodies where they fell; clear a corner and it stays cleared until
+ you move on. The page is ordered the way you use it: the ENABLE DEAD CITY
+ master switch first, then every feature switch — all ON by default, night,
+ fog and Zombie Regrowth excepted — then the fine-tuning settings (counts,
+ radii, rates), then the status rows. Your settings are remembered between
+ sessions.
+
+The master switch starts OFF each session: flip it on and the full dead
+city runs, exactly what the feature switches say. Switch it off and
+everything the addon does is undone — the game is back to normal — while
+the feature switches keep their state, so switching back on restores
+exactly what you had. (v2.6: when you switch off, the world release is re-asserted for 20 s (v3.0: was a few seconds - after a long hold the game re-populates slowly; if the streets stay quiet, drive a little or LOAD YOUR LAST SAVE (v3.6: the reliable, instant way to bring the living city back — the game reseeds on its own schedule, which can be slow after a long enabled session); v3.1: the switch-off clear is now complete - a spawn job still running when you switch off no longer leaves a stray car or zombie standing, and anything that slipped through is cleared within the restore window; v3.2: a roadblock that faulted mid-build no longer orphans its car and props, and the disable notice tells you the city reseeds on its own schedule) — the per-area vehicle-generator disable gets its inverse and the release is repeated — so the normal traffic and pedestrians really come back.) Two promises come with it: the streets your spawns
+stand in are EMPTY (switching Parked Cars, Abandoned Traffic, Police
+Roadblocks, Wandering Zombies or Dynamic Waves on turns Empty Streets on
+automatically — no live drivers or pedestrians share them), and NO POLICE
+EVER RESPOND: the parked police cars are loot only, the wanted level is
+kept at zero and random cops never spawn while the addon is on.
+
+
+--------------------------------------------------------------------------------
+ WHAT IS NEW IN 0.3.8 (2026-12-19/20) — the smooth-everywhere pass
+--------------------------------------------------------------------------------
+ * ENABLE FILLS YOUR BLOCK. For the first ~20 seconds after Enable every spawn
+   band works CLOSE (parked cars and traffic from 25 m out, roadblocks from 40 m,
+   the dead across 30..250 m), so the neighbourhood is a dead city right away
+   instead of an empty circle with a thin ring of cars 150 m out. When the counts
+   are met (or the 20 s are up) the no-pop-in bands come back: cars and traffic
+   150..200 m, zombies 230..270 m — so driving never catches a car appearing in
+   front of the camera.
+ * KEEP ORIGINAL PARKED CARS (new switch, ON by default): only the TRAFFIC goes.
+   The game's own parked cars stay and Dead City ADOPTS them (see the feature row
+   below) - they cost no spawn task and no streaming, which is exactly what the
+   game runs out of while you drive fast.
+ * THE TICK GOT CHEAP. Spot occupancy is a cache now and the memory-record scans
+   are pure arithmetic: the old per-record native storms made 85..120 ms frames
+   (the "tick took" lines in ViceHook.log, roughly 8 fps while driving, which also
+   starved the streaming and spawn systems). The vehicle sweep radius came down
+   from 1500 m to 700 m with the same effect.
+ * NO MORE "faulted in job" ACCESS VIOLATIONS: a spawn job announces itself to
+   the tick, which keeps its culls, sweeps and clears off the entity lists while a
+   job waits inside the game's create task. A clear asked for mid-job is queued
+   and applied the moment the worker is quiet (so switching off empties the street
+   as soon as the last spawn lands, never later than before).
+ * THE MOD NOW COORDINATES WITH THE GAME: when a spawn call stalls, the whole mod
+   backs off for a few seconds (one spawn per job, jobs 1.5 s apart) and while you
+   drive fast the batches halve. Fewer cars, but fully streamed ones - the pile of
+   half-streamed low-poly orphans came from forcing spawns into a queue that was
+   already 300 frames deep. Recall jobs that can bring nothing back wait 2 s
+   instead of spinning on a full scan four times a second.
+ * The criminal-profile (psychometer) corrections are quiet now: one log line per
+   character per minute instead of one per second.
+
+REQUIRES:  Kerosene 0.10.0 or later (addon API 1.1) running under ViceHook,
+           offline story mode. Not for online.
+           The standalone build (see STANDALONE BUILD below) skips Kerosene
+           and only needs ViceHook.
+
+--------------------------------------------------------------------------------
+ INSTALL
+--------------------------------------------------------------------------------
+1. Copy  DeadCity.asi  into the same folder as  Kerosene.asi  (your mods
+   folder).
+2. Start the game — or, if it is already running, press  Insert  in game
+   (ViceHook's reload key) to load the new file.
+3. Open the Kerosene menu and go to  Addons > Dead City.  A corner message
+   confirms it loaded.
+
+If it does not appear, see TROUBLESHOOTING below.
+
+--------------------------------------------------------------------------------
+ STANDALONE BUILD  (no Kerosene)
+--------------------------------------------------------------------------------
+ The SAME dead city, without Kerosene.  build_standalone.bat  compiles the
+ very same  src\deadcity.cpp  (with /DDC_STANDALONE) into
+ DeadCityStandalone.asi: instead of the Kerosene page it runs its own two
+ script fibers and an on-screen menu you open with  F5.  It STILL NEEDS
+ ViceHook (ViceHook.dll — the natives, spawning, the overlay and the keyboard
+ all come from it); only Kerosene is gone.  This is the portable build — the
+ one to put on git.
+
+ INSTALL (standalone):
+ 1. Copy  DeadCityStandalone.asi  into the mods folder, next to
+    ViceHook.dll.
+ 2. Start the game (or press Insert).  ViceHook.log  gains
+    "plugin DeadCityStandalone.asi loaded" and
+    "Dead City (standalone) loaded — F5 opens the menu".
+ 3. Press  F5  in game: the Dead City menu opens — the same page as the
+    Kerosene addon, item for item (the same switches, counts, radii, rates
+    and states, the same Clear My Spawns and Reset actions), driven from the
+    keyboard.
+
+ CONTROLS (standalone menu):
+   F5          open / close the menu
+   Up / Down   move            (or the d-pad)
+   Left/Right  change a value  (or the d-pad)
+   Enter       run an action   (or type into Lock Score)
+   Esc / Back  close
+ The game is NOT paused while the menu is open, exactly like the Kerosene
+ page.  Your settings save to  DeadCity.ini  beside the .asi.
+
+ ONE AT A TIME:  DeadCity.asi (the Kerosene addon) and
+ DeadCityStandalone.asi are the same mod.  Both may sit in the mods folder —
+ each starts PAUSED (the addon off until its page is enabled; the standalone
+ master off until you flip it with F5) — but enable only ONE at a time, or
+ the city runs twice (double spawns, two menus).  To test the standalone,
+ remove DeadCity.asi or leave the Kerosene Dead City page off.
+
+--------------------------------------------------------------------------------
+ THE SWITCHES  (Addons > Dead City)
+--------------------------------------------------------------------------------
+WORLD
+  Enable Dead City .... The master switch (v3.6: NOT saved — it ALWAYS starts OFF at every game launch; enable it manually each session). Off, Dead City
+                        is paused: spawns removed, world holds released, clock
+                        and weather handed back, police response restored —
+                        and the rest of the page hides until you switch it
+                        back on. Every feature below starts ON — night, fog
+                        and Zombie Regrowth excepted (the optional mood and
+                        the opt-in regrowth): flipping this on runs the full
+                        dead city; switch features off to taste.
+  Empty Streets ....... No traffic, no pedestrians, no police, NO FIRES. The random world
+                        is held at zero every frame, and every 2 seconds the
+                        streets are SWEPT: ambient pedestrians within 300 m,
+                        and every vehicle within 700 m that MOVES or carries a
+                        driver — its occupants included, so nobody is left
+                        standing in the street — and every fire still burning within 400 metres is
+                        put out once a second (every Dead City car is born fireproof: engine and
+                        petrol-tank fires off). There are no fire trucks in any table; what you saw
+                        were the fires themselves. (The per-frame density holds
+                        alone cannot cover every game frame — the sweep is what
+                        keeps the streets truly empty; these are leonida-
+                        undead's proven radii.) PARKED WORLD VEHICLES STAY: a
+                        car, boat or helicopter standing still with no one in
+                        it is left where it is, yours to take — and so is
+                        anything a story mission owns, anything riding with a
+                        protected ped, and you / your ride. With Dead City
+                        enabled the only things that move on their own are
+                        Dead City's zombies: every Dead City car sits still
+                        until you, or a crash, moves it.
+                        NOTE: this overlaps Kerosene's own World density and
+                        "Keep Area Clear" options — use ONE of them, not both.
+                        Unlike Kerosene's, this one leaves Dead City's own
+                        cars and zombies alone.
+                        Switching Parked Cars, Abandoned Traffic, Police
+                         Roadblocks, Wandering Zombies or Dynamic Waves on
+                         turns this ON automatically, so no live drivers or
+                         pedestrians share the streets with your spawns.
+  Sweep Random Events . Also sweeps the game's RANDOM STREET SCENES - the cop
+                        pulling someone over, the biker gang, the person walking
+                        a dog. Those are spawned by the game's own event scripts
+                        as a different population type, which the Empty Streets
+                        sweep (it only removes the game's random types 1-5) would
+                        otherwise leave standing forever. With this ON, every
+                        pedestrian is removed except your own, Dead City's spawns
+                        and a story mission's characters - the rule leonida-undead
+                        and Kerosene both use. The vehicles a scene left behind
+                        STAY AS LOOT (the parked-cars rule). Switch OFF for the
+                        old, conservative behaviour. Needs Empty Streets.
+                        (saved; default ON)
+  Keep Original Parked  Only the TRAFFIC goes: the game's OWN parked cars stay.
+  Cars .............. With this ON (the default) the parked-vehicle population
+                        is left to the game and Dead City ADOPTS the empty
+                        parked cars around you: they are made part of the dead
+                        city (the game cannot take them back), get the Car State
+                        dress and an occasional open door, and count toward your
+                        Parked Car Count. They cost NO spawn task and no
+                        streaming — which is exactly the resource the game runs
+                        out of while you drive fast (the half-streamed low-poly
+                        cars that vanish when hit). With this OFF the parked
+                        density is zeroed too and Dead City spawns its own cars
+                        in their place (the pre-0.3.8 behaviour). Moving traffic
+                        is held at zero either way: nobody drives. Needs Empty
+                        Streets. (saved; default ON)
+  Lock Time to Night .. The optional mood - starts OFF. Holds the clock at
+                         00:00. Your original time is put back when you
+                         switch it off.
+  Lock Foggy Weather .. The optional mood - starts OFF. Forces a foggy
+                         weather and keeps it: the game's weather cycle is
+                         frozen while the toggle is on, and any weather a
+                         mission or script forces is replaced by the fog.
+                         Your weather is handed back when you switch it off.
+                         NOTE: overlaps Kerosene's own Weather menu — use one
+                         or the other.
+  Fog Type ............ Fog / Thick Fog (default) / Sea Fog / Misty.
+
+PARKED CARS
+  Parked Cars ......... Driverless cars stand on the streets around you
+                        (default 100, within 200 m). Each is placed in the
+                        exact spot of a nearby empty ambient car when there is
+                        one — real parking positions, real heading — otherwise
+                        on a REAL ROAD NODE in the 150-200 m no-pop-in band
+                        (never at your feet, never in the water — the
+                        ground-snapped fallback refuses submerged spots too).
+                        They are yours to drive. About three cars in four get a
+                        door, bonnet or trunk left hanging open (v3.3, cabin doors weighted). Cars left far
+                        behind are recycled and replaced — with Vehicle Memory
+                        on (default) they are REMEMBERED and return on the way
+                        back, exactly where they stood.
+  Parked Car Count .... 5..200, default 100 — the DRIVERLESS cars parked around you (your loot). NOT the total: the abandoned cars on the roads are the Abandoned Traffic Count below, and roadblocks are a third kind.
+  Car Radius .......... Metres kept around you (default 200); culled beyond
+                        2.2x it.
+  Car State ........... Mixed (75% intact / 25% wrecked, default), Pristine
+                        (repaired), or Wrecked (battered, tyres burst).
+  Police Cars ......... Some parked cars are police or MILITARY vehicles (cop
+                        and military cars only — the same 13-model table the
+                        roadblocks use), lightbar and livery included, using
+                        the game's own police presets.
+                        They are LOOT ONLY: while Dead City is enabled no
+                        police ever respond (leonida-undead's hold set,
+                        re-held four times a second) — the max wanted level is
+                        capped at 0, the wanted level is disabled, police
+                        ignore you, random cops never spawn, and any star that
+                        somehow appears is cleared. Your original max wanted
+                        level is restored when you switch it off.
+  Police Rarity ....... One parked car in N is a police car (default 50, so
+                        roughly 1 in 50 — rare, as asked).
+
+ABANDONED TRAFFIC
+  Abandoned Traffic ... Cars left on the streets where the traffic stopped
+                        (default 150) — the city abandoned mid-rush. Each
+                        spawns still on a real road (150-200 metres out, the
+                        no-pop-in band) and stands in the lane to the RIGHT of
+                        its own direction of travel (v3.3 - the right side of a
+                        road all faces one way, the left the other, like real
+                        two-way traffic), with no driver and no
+                        engine: it never moves on its own. Its speed is zero
+                        because nothing moves it, NOT locked - ram one with
+                        your car and it rolls like real physics. About three cars
+                        in four gets a door, bonnet or trunk left hanging
+                        open. Cars left far behind (past 300 metres) are
+                        recycled and replaced — with Vehicle Memory on
+                        (default) they are REMEMBERED and return on the way
+                        back, exactly where they stood. The Car State setting
+                        dresses them too, and you can take the wheel of any of
+                        them. Switching this on turns Empty Streets on
+                        automatically — the cars you see are the dead city's,
+                        never live drivers.
+  Abandoned Traffic Count  4..200, default 150 — the ABANDONED cars on the roads (traffic that stopped, standing in its lanes). The driverless parked cars are the Parked Car Count above.
+  Traffic Range ....... (v2.9) how far the abandoned traffic extends from
+                        you: TIGHT (150..180 m), NORMAL (150..200 m,
+                        default) or WIDE (150..260 m). The inner edge never
+                        moves - fresh traffic still never forms at your feet
+                        whatever the range. Saved.
+
+POLICE ROADBLOCKS
+  Police Roadblocks .... Roadblocks on the streets around you (default 3) -
+                         like the police set them up before the city fell:
+                         a POLICE OR MILITARY CAR angled across the road
+                         (cop and military cars ONLY — the 13-model table,
+                         re-verified against Kerosene's vehicles.txt; boats,
+                         trucks and the tank are out), lightbar preset
+                         included, behind a ROW OF 2-3 CONCRETE/PLASTIC
+                         BARRIERS with cones, drums and BARRELS flanking it.
+                         NO COPS, NO NPCs - cars and props
+                         only: no driver, no engine, no task, and none of
+                         them ever gets out of the car. Full physics stay -
+                         ram the barriers or the car, take the police car's
+                         wheel. Barrier props are models the game is verified
+                         to have (Kerosene's objects.txt "Roadworks &
+                         Barriers"), snapped to the ground where they stand;
+                         the car follows the same rules as every other
+                         spawned car: Car State dresses it, and about three in
+                         four get a door left open. A model the game refuses
+                         3 times is blacklisted and the rest keep going
+                          (v3.7: a spawn-system timeout no longer counts as a
+                          refusal - see TROUBLESHOOTING).
+                         Roadblocks more than 300 metres behind you are
+                         recycled and replaced — with Vehicle Memory on the
+                         whole block (the car and every prop's exact spot) is
+                         REMEMBERED and re-forms exactly where it stood; one
+                         you are sitting in is never touched. Switching this
+                         on turns Empty Streets on automatically.
+                         Roadblocks keep at least 14 metres apart (v2.9) - fresh and
+                         recalled alike - so two barrier rows never pile into one
+                         confused mess, and the barrier props are obstacles too
+                         (v2.9): no car spawns through a barrier row and no barrier
+                         spawns through a car.
+  Roadblock Count ...... 1..8 roadblocks, default 3.
+
+VEHICLE MEMORY
+  Vehicle Memory ...... (v2.5, default ON) THE CARS BELONG TO THE CITY, NOT
+                        TO YOU: a car culled for distance — a parked car past
+                        2.2x your Car Radius, traffic or roadblock past 300
+                        metres — is DISABLED into a record: its spot, its
+                        heading, its model, its dress (pristine or battered,
+                        the same burst tyre, the same open door), and for a
+                        roadblock every prop's exact spot — and re-forms
+                        EXACTLY WHERE IT STOOD when you come back within 250
+                        metres, out of sight when it matters (a record you
+                        watch up close — within 60 m — waits until you look
+                        away, for up to 15 seconds; past that a car is a
+                        speck and may materialise in view). THE COUNT IS
+                        ALWAYS TOPPED UP (v3.5): fresh spawns of that kind
+                        fill the cap minus the slots held for the memories
+                        in range, and the recall job claims those held
+                        slots, so coming back brings your remembered cars
+                        home while the city stays full. NO TWO CARS EVER FORM ON THE SAME SPOT (v2.7): every placement — fresh or recalled — is refused when another car (a live one, yours, or a remembered car on its way back to that spot) already holds it, so cars stop stacking on one road node and bursting apart; a roadblock whose car spot is taken is built car-less (its barrier row still goes down), and a record whose spot is taken waits for it to clear instead of blocking the whole kind. A
+                        DESTROYED car is not remembered: destroyed stays
+                        destroyed. Up to 200 vehicles are remembered; past
+                        that the farthest memory is forgotten. Memories last
+                        the session — a restart starts a fresh city. Switch
+                        off for the old behaviour: distant cars are simply
+                        gone and fresh ones spawn in their place.
+
+ZOMBIES
+  Wandering Zombies ... The three arcade zombie models wander the streets near
+                        you (default 100, 5..200), in CROWDS: every spawn spot gathers
+                        1-7 of the dead, fanned out a few metres — dead
+                        congregate where they fell. They arrive PACED, never
+                        as a flood. The living count is ALWAYS topped up (v3.5): paced crowds (one batch
+                        every half second, from 230-270 m out) keep arriving
+                        around you whether Zombie Memory is on or off, and with
+                        memory on some of those slots are held for the specific
+                        dead returning where they fell (below). Spawned by weight: 40%
+                        normal male, 40% female, 20% the fat hulk-like male
+                        (ag_beuz_m_01) — the rates are settings below. They
+                        shamble, they do not chase from far away. Get close and
+                        they attack.
+                        They are not knocked over by small impacts — but a
+                        MOVING CAR puts one down for good instead of shoving
+                        it around on its feet (v2.8: the car's reach is now a
+                        BOX in the car's own space - whole car plus a metre,
+                        bonnet and roof included - and only has to be faster
+                        than a crawl, 1.5 m/s, so a bumped survivor can no
+                        longer ride the bonnet alive until the next hit; a
+                        zombie riding a STOPPED car is put down too, and a
+                        crawl below 1.5 m/s still just pushes). EVERY DEATH IS
+                        FINAL AND EVERY CORPSE FALLS THE
+                        LEONIDA WAY: a per-frame death pass ragdolls and
+                        finishes off any dead zombie the instant it dies —
+                        shot, run over, slammed into a wall (v2.4 noticed
+                        deaths on a half-second poll, so some bodies stood or
+                        slid a beat; v2.5's death pass runs every frame).
+                        WHY THE CAP: 300 active peds at once crashed the game
+                        within seconds of enabling (v2.2), so this build tops
+                        out at 200 — both reference mods stay far lower
+                        (leonida-undead's zombie mode: 16 alive max, paced
+                        spawns; Kerosene's Zombie Mode: 40). Arrivals stay
+                        PACED regardless, so the flood cannot come back; if
+                        the game stutters at a high count, lower Zombie Count.
+                        Switching this on turns Empty Streets on
+                        automatically.
+                        KILLED ZOMBIES STAY: the body lies on the ground where
+                        it fell, and dead bodies never get up for noise. Past
+                        25 corpses the oldest are removed, and any body older than 90
+                        seconds goes; "Clear My Spawns"
+                        (or switching Dead City off) removes them all at once.
+                        With Zombie Memory on, distant bodies sleep as
+                        memories and are re-laid EXACTLY where they fell when
+                        you return.
+  Zombie Memory ...... (v2.4, default ON) THE DEAD BELONG TO PLACES, NOT TO
+                        YOU: a zombie past 330 m is DISABLED into a record —
+                        its last position, its model, whether it fell there —
+                        and re-enabled AT THAT EXACT SPOT when you come back
+                        within 280 m, OUT OF SIGHT when it matters: a record
+                        you watch UP CLOSE (within 80 m) waits until you look
+                        away, for up to 15 seconds after it fell asleep; past
+                        that a re-enabled zombie is a speck and may
+                        materialise in view — an unbounded gate never fired
+                        on an open street and the city drained into memories
+                        that never came back (the v2.5 "no zombies are
+                        coming" fix). Bodies stay where they fell across the whole
+                        city. ENABLING FILLS THE AREA AROUND YOU (v2.6): four
+                        close knots (20-70 m) of 2-5 each appear at once —
+                        pre-aged, so they do not wait out of sight — plus two
+                        far knots (70-140 m) of 3-8 that wait like any other
+                        memory. Clear a corner and it STAYS cleared: move 150
+                        m+ and fresh knots (up to two, of 3-10 each - v3.0) form on the ~250 m circle
+                        (230-270 m AHEAD), out of sight — you have to travel
+                        to find new dead. Up to 300
+                        places are remembered; past that the farthest memory
+                        is forgotten. Memories last the session — a restart
+                        starts a fresh city. Switch off and the dead are not remembered at all —
+                        anything past 330 m is simply gone and never returns
+                        (the living count is still topped up either way).
+  Zombie Regrowth .... (v2.4, default OFF) A cleared area slowly gets new
+                        dead: while nothing is known within 280 m of you, 1-3
+                        fresh zombies form out of sight on the ~250 m circle
+                        (230-270 m) every 2 minutes. With
+                        it off the city stays depleted wherever you cleared it
+                        until you move on (Zombie Memory) or shoot (Dynamic
+                        Waves).
+  Zombie Count ........ 5..200, default 150 — the cap on how many
+                        zombies may be OUT AT ONCE. The living count is always
+                        topped up to it (v3.5), and with Zombie Memory on some
+                        slots are held for the specific dead returning. Waves
+                        count against it.
+                        The cap stands at 200 — 300 at once crashed it (v2.2)
+                        and arrivals stay paced — but on a slow machine drop
+                        this.
+  Male Zombie Rate .... Spawn weight of the normal male zombie
+                        (ag_beuz_m_00), in percent (default 40).
+  Female Zombie Rate .. Spawn weight of the female zombie
+                        (ag_beuz_f_00), in percent (default 40).
+  Fat Male Zombie Rate  Spawn weight of the fat, hulk-like male zombie
+                        (ag_beuz_m_01), in percent (default 20). The three
+                        rates are relative weights (40/40/20 = 40% male, 40%
+                        female, 20% fat); 0 switches a model off entirely and
+                        all three at 0 falls back to a uniform pick. Waves use
+                        the same rates.
+  Aggro Radius ........ Metres at which they notice and attack you (default
+                        15). They lose interest again when you get far away.
+  Zombie Vision ....... SIGHT IS LINE OF SIGHT (default ON): walls and
+                        vehicles block a zombie's view of you, and moving
+                        slowly (crouched or careful) halves how far it notices
+                        you. Break their line of sight and a chasing zombie
+                        runs to the LAST PLACE IT SAW YOU, not to where you
+                        are — sneaking around corners and behind parked cars
+                        works. Within 5 m they notice you through anything.
+                        Switch off to have them notice you by distance alone.
+  Hear Shots .......... Gunshots you fire - and the HORN you sound in a
+                         vehicle (v3.3) - within earshot (default 250 m) draw
+                        nearby zombies: they stop wandering and run towards the
+                        noise, then go back to wandering once they arrive or
+                        the excitement dies down.
+  Noise Radius ........ How far a gunshot - and the horn - carries (default
+                         250 m, the same range the zombies spawn at).
+  Engine Noise ........ Driving is noise (default ON): zombies within the
+                        Engine Radius of your MOVING vehicle stop wandering
+                        and run towards it, and keep chasing while you drive —
+                        within the Aggro Radius they attack the car. Parked or
+                        crawling (under ~7 km/h) makes no draw.
+  Engine Radius ....... How far the sound of your engine carries (default
+                         180 m, 30-300).
+  Footstep Noise ...... Running is noise, and speed is the volume: crouching
+                         or walking slow stays quiet (Zombie Vision only
+                         halves how far they notice you), RUNNING draws every
+                         zombie within the Run Radius towards you — they keep
+                         chasing while you run, like the engine. The engine
+                         draws further (180 m), a gunshot and the horn furthest of all
+                         (250 m). Does not call waves.
+  Run Radius .......... How far the sound of your running carries (default
+                         100 m, 10-150).
+  Whistle Radius ...... The game's own whistle gesture, amplified: AIM WITH
+                        YOUR WEAPON and press the whistle button (the pad's
+                        Y, the triangle). The whistle is YOUR voice: every
+                        living zombie within this radius of you runs to
+                        WHERE YOU STOOD when you whistled (default 50 m).
+                        The aim is only the game's gesture, not the
+                        destination — move off afterwards and they go to
+                        that spot, not after you.
+  Zombie Speed ........ Shamble / Slow / Walk (default Slow).
+  Dynamic Waves ....... A gunshot you fire — or a zombie spotting you — calls a
+                        wave: more zombies (default 8) spawn OUT OF SIGHT, 55
+                        to 110 metres out, in knots of 1-7 per spot and about
+                        half of them behind you, and run at the noise; up close
+                        they attack like the rest of the horde. A corner message
+                        announces each wave. Waves add on top of the wander
+                        count (hard cap 200 zombies) and work on their own:
+                        with Wandering Zombies off, wave zombies still wander,
+                        attack and are culled normally.
+  Wave Size ........... Zombies per wave, 2..20, default 8.
+  Wave Cooldown ....... Seconds between waves, 5..60, default 20.
+
+CRIMINAL PROFILE
+  Lock Psychometer ..... (v2.5, default ON) The psychometer is the game's
+                          CRIMINAL PROFILE: a score from -100 (Psycho) to +10
+                          (Professional) that walks you down with every kill
+                          and crime, plus the Irredeemable condition on top of
+                          it. While this is on the score is PINNED where it
+                          stands: every movement the game makes is undone
+                          within a second — the same lock Kerosene's own
+                          Criminal Profile page uses. A build without the
+                          profile natives does nothing and says so once in the
+                          log.
+  Psychometer Who ...... Both / Jason / Lucia (saved): whose profile the lock
+                          holds.
+  Lock Score ........... (saved) Optional forced score — a decimal in the
+                          game's own band, -100 to +10. EMPTY = whatever the
+                          character has when the lock engages. A forced score
+                          clears Irredeemable with it, like Kerosene's profile
+                          picker.
+
+STATUS
+  Live counts of what is spawned (cars parked, traffic abandoned, roadblocks
+  set, zombies wandering, zombies down) — each also showing how many are
+  REMEMBERED asleep in the world (Vehicle Memory / Zombie Memory) — plus the
+  current world state (streets /
+  night / fog / waves / police rarity), and two buttons:
+  "Clear My Spawns" — deletes every car, traffic car, roadblock, zombie and
+  body Dead City made, now.
+  "Reset Dead City Settings" - factory reset of DEAD CITY ONLY: master
+  off, every feature switch on — night, fog and regrowth off, the optional
+  mood and the opt-in regrowth — and every setting (counts, radii, rates,
+  states, speeds) back to its default. It never touches Kerosene itself,
+  other addons or your game saves.
+
+--------------------------------------------------------------------------------
+ SAFE BY DESIGN
+--------------------------------------------------------------------------------
+* Enable Dead City (the master switch, v3.6: NOT saved) ALWAYS starts OFF at
+  every game launch — you enable it manually each session; the feature
+  switches all start ON — night, fog and regrowth excepted, the optional
+  mood and the opt-in regrowth start OFF — so flipping the master on runs
+  the full dead city.
+  Master off hands the game back but remembers your switches — switching
+  back on restores exactly what you had. Kerosene's "Turn Everything Off"
+  is the explicit reset: master off AND every feature switch off; the
+  page's "Reset Dead City Settings" button factory-resets Dead City in
+  one click (master off, switches on — night, fog and regrowth off — all
+  settings default).
+  Sub-settings (counts, radii, states, fog type, wave size, wave cooldown,
+  zombie spawn rates) are saved in
+  mods\Kerosene\addons\local.deadcity\  and can be reset by deleting that
+  folder — or by pressing the button.
+  NOTE (2.5): saved values override the new defaults — a saved Zombie
+  Count of 300 is clamped to the new max of 200, but to get the new
+  default of 100 (or any changed default) press "Reset Dead City Settings"
+  (or delete that folder) once.
+* Kerosene's  "Turn Everything Off"  (and switching the addon off, and closing
+  the game) undoes everything: world density and police restored, clock
+  restored, weather handed back to the game, all spawned cars and zombies
+  deleted.
+* The addon is switchable and restartable at any time from  Addon Settings.
+
+--------------------------------------------------------------------------------
+ TROUBLESHOOTING
+--------------------------------------------------------------------------------
+* Addon missing from the menu? Open  ViceHook.log  (next to ViceHook.dll) and
+  look for lines starting with  "addon ":
+    - nothing at all  -> DeadCity.asi is not next to Kerosene.asi, or the game
+      was not restarted (or Insert not pressed) since you copied it.
+    - "rejected"      -> another addon already uses the id local.deadcity, or
+      the file is damaged.
+    - "Faulted"       -> it crashed; Kerosene switches addons off after 3
+      crashes in 30 s. The "Last error" line in Addon Settings says what
+      happened — please report it with the log lines around it.
+* Random street scenes (a cop pulling someone over, a biker gang, a person
+   walking a dog) were still standing (v3.3 and earlier): those are spawned by
+   the game's own event scripts as a different population type, and the Empty
+   Streets sweep only removed the game's random types 1-5, so the scenes stood
+   forever. Fixed in v3.4 - the new "Sweep Random Events" toggle (ON by
+   default) sweeps every ped except yours, Dead City's and a story mission's.
+   Make sure it is ON (and Empty Streets too). The vehicles a scene leaves
+   behind stay as loot, per the parked-cars rule.
+* Cars or zombies not appearing: since 0.3.8 enabling FILLS YOUR BLOCK first - for the
+  first 20 seconds every band works close (parked cars and traffic from 25 m out,
+  roadblocks from 40 m, the dead across 30..250 m), so the neighbourhood is a dead
+  city right away. After that the no-pop-in bands apply: fresh cars, traffic and
+  roadblocks come 150-200 m out on real roads, never at your feet and never in the
+  water; the living zombie count is topped up on the ~250 m circle (230-270 m,
+  v3.5); and the memories you left behind return exactly where they fell. Move a
+  little and watch the counts under Status.
+* Cars in extreme LOW POLY that disappear when you hit them (v3.7 and earlier):
+  those are ViceHook spawn tasks that timed out at 300 frames and completed
+  LATER - a car appeared that no Dead City list ever got, was never made a mission
+  entity and was never dressed: an unstreamed proxy the game deletes on contact.
+  Fixed in v0.3.8 from both ends: the mod backs off while the game stalls (so the
+  queue never fills), and it asks for fewer, better-placed cars. If you still see
+  one it is a leftover of a stall that began before the back-off engaged; driving
+  away and back replaces it.
+* Stutter / low fps while driving (v3.7 and earlier): the tick itself cost up to
+  120 ms in a full city (the "tick took" lines in ViceHook.log). Fixed in v0.3.8 -
+  the placement probes read a cache and the memory-record scans are arithmetic.
+  If your machine still struggles, lower the counts: the sweep and the caps are
+  what is left.
+* "addon local.deadcity faulted in job (access violation)" in the log (v3.7 and
+  earlier, usually right after switching the mod off): the tick emptied an entity
+  or record list while a spawn job was waiting inside the game create task, and
+  the job wrote through the freed entry. Fixed in v0.3.8 - jobs announce
+  themselves, the tick keeps its housekeeping off those lists while one runs, and
+  clears asked for mid-job are queued until the worker is quiet.
+* The game parked cars you wanted to keep are gone: that is the pre-0.3.8
+  behaviour. v0.3.8 has "Keep Original Parked Cars" (ON by default) - with it only
+  the moving traffic is removed, and the parked fleet stays and is adopted.
+  * Nothing spawned for minutes after driving away (v3.6 and earlier): the
+    game's spawn system stalls while you drive ("not done after 300 frames"
+    in the log) and those timeouts used to count as model refusals, so three
+    stalls blacklisted a model for the whole session - all three zombie
+    models died, the memories were consumed one by one and the waves gave
+    up. Fixed in v3.7: a spawn call is timed - a genuine refusal returns in
+    about a frame, a stall burns 300 - and only a genuine refusal counts
+    toward the blacklist. A blacklisted model's memories are now forgotten
+    once, silently, instead of re-failing every pass.
+ * The city used to stay empty when you drove away (v2.9 and earlier):
+   zombie discovery formed only one small knot per 250 m, so the streets
+   ahead stayed empty and the city drained into memories. Fixed in v3.0 -
+   the move-from gate is now 150 m and a discovery forms up to two knots.
+   If the streets ahead still stay empty, note where and report it.
+ * After switching Dead City off, no ambient traffic or pedestrians came
+   back (v2.9 and earlier): the world release is now re-asserted for 20 s
+   instead of a few. The game's population system restarts slowly after a
+   long hold - if the streets stay quiet, drive a little and wait; they
+   should return on their own. (v3.6: the reliable, instant fix is to LOAD
+   YOUR LAST SAVE - it brings the living city back at once, because the game
+   reseeds its population on its own schedule and that can be slow after a
+   long enabled session.) If they never do, report it with the log.
+ * Zombies or cars were still standing around after switching Dead City
+   off (v3.0 and earlier): a spawn job that was already running when you
+   switched off finished its current spawn AFTER the clear, and the straggler
+   stood there forever. Fixed in v3.1 - every batch re-checks the master
+   switch on every iteration, the restore window re-clears anything that
+   slipped through, and shutting the addon down pauses it. If one still
+   stands, note it and report it.
+ * Cars clipping into the road or glitching when they spawn (v3.0 and
+   earlier): street spawns took their height from the road NODE, and node
+   heights are unreliable - a stale-low node put the car inside the tarmac
+   and the physics shoved it. Fixed in v3.1 - every street spawn (parked
+   cars, traffic, roadblock cars, recalled cars) now probes the real ground
+   at the spot and spawns a hair above it, so the car drops and settles.
+  * Roadblocks and props were still standing after switching Dead City
+    off (v3.1 and earlier): the roadblock build recorded itself in the
+    tracked list only AFTER building, so a job that faulted mid-build
+    (an access violation - it happens, see the log) left the car and the
+    props already spawned in no list at all, and nothing ever deleted them.
+    Fixed in v3.2 - the block is tracked from the start and every spawn is
+    recorded the moment it lands, so the switch-off clear and the restore
+    window always find it. If one still stands, note it and report it.
+* Cars used to stack on one spot and burst apart (v2.6 and earlier): the
+  road-node snap could put several cars on the same node, and a recalled car
+  could be overlapped by a fresh one. Fixed in v2.7 — every placement is now
+  refused when another car (live, yours, or a remembered car returning to that
+  spot) already holds it, so cars keep a 3.5 m gap and never burst. If you
+  still see it, note where and report it.
+* Zombies used to bug over the car alive and only fall on the second hit
+  (v2.7 and earlier): the anti-knockdown setup keeps a bumped zombie on its
+  feet, and the old run-over net was too narrow to catch survivors (a 4 m
+  circle around the car, and only above 4 m/s), so a zombie shoved onto the
+  bonnet stayed there alive until the next, faster hit. Fixed in v2.8 - the
+  car's reach is now a box in the car's own space (whole car plus a metre,
+  bonnet and roof included) and any car faster than a crawl (1.5 m/s) puts
+  every zombie in reach down, every frame; a zombie riding a stopped car is
+  put down too. If one still stands on the car, note the speed and report it.
+* Roadblocks piling into one mess, or a car spawning through a barrier
+  (v2.8 and earlier): roadblocks now keep at least 14 m apart and the
+  barrier props are obstacles like cars are, so fresh and recalled
+  blocks never overlap and no car spawns through a barrier row. Fixed
+  in v2.9. If two blocks still touch, note the distance and report it.
+* A roadblock car sat ON the barriers or barrels and jumped when you got
+  close (v3.2 and earlier): the police car stood only 3 m off the barrier
+  row, so a large military vehicle angled 60 degrees reached its nose back
+  into the row, rested on it, and the physics solver popped it when the game
+  activated the car near you. Fixed in v3.3 - the car now stands 5.5 m off
+  the line (clear of the row, the cones and its own footprint at every
+  angle) and takes its height from the real ground at the car. If one still
+  rests on a barrier, note it and report it.
+* Abandoned traffic too close or too far: the Traffic Range setting
+  (v2.9) controls how far it extends (Tight 150-180 / Normal 150-200 /
+  Wide 150-260 m). The inner edge is always 150 m - traffic never
+  forms at your feet. Set it to taste.
+* "spawnVehicle refused <model>" / "spawnPed refused <model>" / "spawnObject
+  refused <model>" lines in the log mean the game does not have that model on
+  this build; Dead City blacklists it after 3 tries and keeps going with the
+  rest of the pool.
+* Fog not appearing: a line  fog: "am_..." isn't a weather this game has loaded
+  means that fog type isn't loaded on this build — pick another Fog Type.
+* Waves not coming: they need a trigger (you fire a shot, or a zombie spots
+  you) and the cooldown to have passed; "wave: N zombies" lines in the log
+  confirm each one.
+* Slow machine: reduce Parked Car Count / Abandoned Traffic Count / Zombie Count / Wave
+  Size; spawning is batched so the game never hitches, but big numbers
+  still cost a little.
+
+--------------------------------------------------------------------------------
+ REBUILDING FROM SOURCE
+--------------------------------------------------------------------------------
+See README.md in the project root (what the project is, the license, and the
+build). Short version: install Visual Studio 2022 Build Tools with "Desktop
+development with C++", then run  build.bat  — it finds the compiler itself and
+produces DeadCity.asi. The ViceHook SDK is vendored in  sdk\vicehook.
+  build_standalone.bat  produces DeadCityStandalone.asi — the same mod,
+  same source, no Kerosene, F5 menu (see STANDALONE BUILD above).
+
+--------------------------------------------------------------------------------
+ CREDITS
+--------------------------------------------------------------------------------
+* Kerosene addon API (kerosene_addon.h, API 1.1) — NaVAWU, Kerosene pull
+  request #30. Kerosene — ACDevkit (MIT).
+* ViceHook SDK headers and natives — MIT; GTA VI natives generated from
+  NativeDB via ScriptHook VI (CC BY 4.0), build 1.0.2.1.
+* Zombie models and zombie-combat techniques — leonida-undead by ssyst3mfr
+  (MIT): the three "ag_beuz" arcade zombie models, ground-snapping, the
+  delete-by-reference trick, combat task setup.
+* Weather force/freeze/hand-back recipe and the fog weather names - Kerosene's
+  weather module (ACDevkit, MIT), catalogued from the game's weather.xml.
+* The criminal-profile (psychometer) lock recipe - Kerosene's Criminal
+  Profile module (ACDevkit, MIT).
+* The driverless drive task (no-driver drive-to-coord) and road-node
+  snapping - Kerosene's Auto Drive module (ACDevkit, MIT).
+* Roadblock barrier models - Kerosene's data\objects.txt, verified in game on build 1.0.2.1.
+* Model hashing scheme verified against Kerosene's data files (low 64 bits of
+  MurmurHash3_x64_128, seed 0, of the lower-case model name).
+
+Have fun in the dead city.
+================================================================================

@@ -1,0 +1,26 @@
+# Dead City repository — what NOT to upload.
+#
+# The repo is source-only: the prebuilt .asi files ship with the GitHub Releases
+# instead of living in the repo. This file only steers git — the local ship
+# workflow (copy the builds to output\ and to the live game mods folder) is
+# unaffected.
+
+# Built binaries + the shipping folder. NOTE: `output/*` (not `output/`) so the
+# guide below can still be tracked — git cannot re-include a file whose parent
+# directory is excluded.
+output/*
+!output/README-DeadCity.txt
+*.asi
+
+# MSVC build artifacts (build.bat / build_standalone.bat produce these)
+*.obj
+*.lib
+*.exp
+*.pdb
+*.ipdb
+*.iobj
+.vs/
+
+# Runtime files that can appear next to a test build
+DeadCity.ini
+*.log

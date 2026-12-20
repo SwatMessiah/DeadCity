@@ -1,0 +1,14 @@
+# Line endings: the whole project is LF with no BOM (the sources, the docs and even the .bat
+# scripts — cmd handles LF fine, both builds run). Force it so a clone on a machine with
+# core.autocrlf=true does not rewrite the tree, and so diffs stay clean.
+* text=auto eol=lf
+
+# Binaries and assets: never touched, never diffed.
+*.asi binary
+*.dll binary
+*.lib binary
+*.exp binary
+*.obj binary
+*.pdb binary
+*.png binary
+*.wav binary

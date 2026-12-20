@@ -1,0 +1,125 @@
+# Dead City
+
+**A post-apocalyptic city mod for GTA VI** — empty streets, driverless cars left with their doors
+hanging open, abandoned traffic frozen mid-rush, driverless police roadblocks, and a wandering zombie
+horde that hears your running, your engine and your gunshots. The cars and the dead belong to
+*places*: drive away and come back, and the same city is still there.
+
+> ### ⚠️ EXPERIMENTAL — CONTAINS BUGS
+> An early mod on a young modding scene. It works — but **expect bugs**: crashes, missing models,
+> odd spawns. Test it, report what breaks, enjoy the apocalypse.
+>
+> **Version 0.3.8** · GTA VI **Xbox build 1.0.2.1** · **offline story mode only** · tested on
+> **Vodka (0.7.7 → 0.8.1)** and **Larp**. Prebuilt binaries: the **Releases** page of this repo.
+> *(Numbering: the mod is pre-1.0, so the old `3.8` is now `0.3.8` — same build, next one is
+> `0.3.9`. Older changelog entries and the version markers in the source comments keep the old `3.x`
+> numbers: v3.8 = 0.3.8.)*
+
+> ### 💾 SAVES — READ THIS FIRST
+> **Save before you enable · don't save while enabled · load that save to go back.**
+> A save made inside the dead city keeps the dead city. After disabling, the mod hands the world
+> back, but the game's own traffic and pedestrians reseed on their own schedule — slow after a long
+> session. **Loading your last save is the instant way back.**
+
+---
+
+## Install and enable — two builds, use ONE at a time
+
+Both builds are **the same mod**. Both may sit in your mods folder (each starts paused), but enable
+only one or the city runs twice (double spawns, two menus).
+
+- **Kerosene addon — `DeadCity.asi`** (needs Kerosene 0.10+): copy next to `Kerosene.asi`, start the
+  game (or press **Insert** if it is running), then **`F4` → Addons → Dead City → Enable Dead City**.
+- **Standalone — `DeadCityStandalone.asi`** (needs ViceHook only): copy next to `ViceHook.dll`,
+  start the game, then **`F5` → Enable Dead City**. Menu keys: `Up`/`Down` move, `Left`/`Right`
+  change, `Enter` acts, `Esc` closes. The game is *not* paused while the menu is open.
+
+**Enable Dead City always starts OFF at every game launch** (its state is deliberately not saved) —
+flip it on every session. Your other settings persist (`mods\Kerosene\addons\local.deadcity\` or
+`DeadCity.ini` beside the standalone `.asi`). **Reset Dead City Settings** factory-resets Dead City
+only; **Clear My Spawns** removes everything the mod made (a spawn still in flight lands first, and
+the game's own adopted parked cars are left where they are — they were never the mod's).
+
+## What it does
+
+- **The world goes quiet.** No moving traffic, no pedestrians, no police response, no fires; the
+  game's random street scenes (cop pull-over, biker gang, dog walker) are swept too. By default
+  **only the traffic goes**: the game's own parked cars stay (and are adopted into the dead city —
+  dressed, doors open, counted toward your Parked Car Count), which costs no spawns and no streaming.
+  Switch **Keep Original Parked Cars** off and the mod zeroes the parked fleet and supplies its own.
+- **Enable fills the block you are standing in.** For the first ~20 s every spawn band works close
+  (cars and traffic from 25 m out, roadblocks from 40 m, the dead across 30..250 m), then the
+  no-pop-in bands come back (cars/traffic 150..200 m, zombies 230..270 m) so nothing appears in
+  front of the camera while you drive.
+- **Cars left behind.** Driverless cars — some police or military — and abandoned traffic standing
+  in real lanes, engines off, **about three cars in four with a door, bonnet or trunk hanging
+  open**. Nothing is locked: ram one and it rolls, take the wheel of any of them. Driverless police
+  **roadblocks**: a cop car angled across the road behind barriers, cones and barrels — never a cop.
+- **The dead walk.** Zombies see by line of sight (walls and vehicles block it; moving slowly halves
+  how far they notice you) and **hear**: running, your engine, gunshots and the horn draw them to
+  the sound. Aim with your weapon and press **Y / triangle** to whistle them to where you stood.
+  A gunshot you fire — or a zombie spotting you — can call a **wave** of fresh dead. Every corpse
+  falls and stays where it fell.
+- **The city remembers.** Distant cars and zombies sleep as *memories* and return exactly where they
+  stood when you come back; the living count is always topped up to your setting, with slots held
+  back so the specific dead and cars you left behind return too. Fresh dead form on a ~250 m circle
+  as you travel, so you have to move to find new ones. Memories are session-only.
+- **Optional mood and profile.** Midnight and/or fog (both start off). The criminal profile
+  (psychometer) is pinned where it stands while the mod is on.
+
+Every feature has its own switch and every number its own setting — explained row by row in the
+in-game menu. Key defaults: Parked Car Count 100 · Abandoned Traffic Count 150 · Zombie Count 150
+(cap 200) · Car Radius 200 m · noise radii 250 / 180 / 100 m · waves of 8 every 20 s.
+**After a mod update:** saved values override new defaults — press **Reset Dead City Settings** once
+to pick the new ones up.
+
+## Known bugs & limitations
+
+- **Crashes and quirks happen.** Report them with your `ViceHook.log`.
+- **Memories are session-only** — a game restart starts a fresh city.
+- **Spawns can be slow under load.** The game's spawn system occasionally times out
+  (`not done after 300 frames` in the log); the mod retries, and a watchdog recovers stuck spawn
+  kinds within 90 s. A model the game refuses three times is blacklisted for the session — a
+  roadblock may end up car-only. While the game stalls, the mod now **backs off** (one spawn per
+  job, jobs further apart) instead of queueing more half-streamed cars: fewer cars, but the ones you
+  see are real. A car that appears in low detail and vanishes when hit is one of these orphans from
+  a timed-out spawn task — it thins out on its own, and it is rarer since 0.3.8.
+- **Rare pop-in** when a distant memory re-enables in view (a deliberate trade-off).
+- **The whistle needs a pad** (aim + Y/triangle); no keyboard fallback.
+- **Overlaps Kerosene's own options** (density / weather): running both is harmless but redundant.
+- **Untested** on runners and game builds other than Vodka and Larp.
+
+## Troubleshooting
+
+Open `ViceHook.log` (next to `ViceHook.dll`) first — it says what loaded and what failed.
+
+| Symptom | What it means |
+|---|---|
+| No Dead City page, no `addon ` line in the log | The `.asi` is not next to `Kerosene.asi`, or the game was not restarted (or **Insert** not pressed). |
+| `addon local.deadcity … rejected` / `Faulted` | The id is taken by another addon, or the mod crashed — Kerosene switches an addon off after 3 crashes in 30 s. Report the log. |
+| `spawnVehicle / spawnPed … not done after 300 frames` | The game's spawn system timed out under load; the mod retries. Expected, occasional. |
+| Streets not empty | Check **Empty Streets** and **Sweep Random Events** are on. If the *parked* cars are the issue, that is **Keep Original Parked Cars** doing its job (on by default: only traffic goes) — switch it off to have the mod clear the parked fleet and spawn its own. |
+| Cars in low detail that vanish when hit | A spawn task that timed out (the game's spawn queue was full) — the car arrived as an unstreamed orphan. The mod now slows itself down when this happens; keep driving and the real cars replace them. |
+| Stutter while driving | 0.3.8 removed the heavy per-frame work (the 120 ms ticks). If your machine still struggles, lower the counts: the sweep and the spawn caps are the cost. |
+| No zombies / no cars after driving away | The living count is always topped up on the ~250 m circle — drive a little and watch the **Status** rows. A "· N remembered" count is dead asleep in the world, waiting to return where it fell. |
+| World empty after disabling | Load your last save (instant), or drive a little and give it ~20 s. |
+
+## Building from source
+
+**Needs:** Windows + Visual Studio 2022 Build Tools with *Desktop development with C++*. Nothing
+else — the ViceHook SDK is vendored in `sdk/vicehook`.
+
+```
+DeadCity\build.bat               ->  DeadCity.asi            (the Kerosene addon)
+DeadCity\build_standalone.bat    ->  DeadCityStandalone.asi  (the same mod, no Kerosene, F5 menu)
+```
+
+Both compile the very same `src/deadcity.cpp` (C++17, `/O2`, static CRT; the standalone adds
+`/DDC_STANDALONE`). The scripts find the compiler via `vswhere`.
+
+## Credits and license
+
+Stands on other projects' shoulders — **Kerosene** (ACDevkit; addon API by NaVAWU), **ViceHook**
+(trustno1-coder), **leonida-undead** (ssyst3mfr) and the GTA VI NativeDB / ScriptHook VI data. The
+full list and the license of every part: [CREDITS.md](CREDITS.md). Released under the **MIT
+License** — see [LICENSE.md](LICENSE.md). Not affiliated with Rockstar Games or Take-Two Interactive.
