@@ -1,10 +1,10 @@
 ================================================================================
- DEAD CITY 0.3.8 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
+ DEAD CITY 0.3.9 - a Kerosene addon — or the standalone F5 build — for GTA VI (Xbox build 1.0.2.1)
 ================================================================================
 
- VERSIONING: the mod is pre-1.0, so the old 3.8 is now 0.3.8 (the next release is
- 0.3.9). Older entries below and the version markers in the source keep the old 3.x
- numbers for the same work: v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9.
+ VERSIONING: the mod is pre-1.0. The version markers in the source and the older
+ entries below keep the old 3.x numbers for the same work: v3.8 = 0.3.8,
+ v3.9 = 0.3.9, v3.7 = 0.3.7, v2.9 = 0.2.9.
 
  Empties the streets, parks driverless cars (some of them police or
  military), leaves abandoned traffic standing on the streets like a city
@@ -34,6 +34,35 @@ automatically — no live drivers or pedestrians share them), and NO POLICE
 EVER RESPOND: the parked police cars are loot only, the wanted level is
 kept at zero and random cops never spawn while the addon is on.
 
+
+--------------------------------------------------------------------------------
+ WHAT IS NEW IN 0.3.9 (2026-12-20) — the async spawn pipeline
+--------------------------------------------------------------------------------
+  * SPAWNS ARE NOW ASYNC AND PARALLEL. 0.3.8 (and earlier) spawned one entity at
+    a time through ViceHook's spawn task, which BLOCKS the worker until the game
+    streams it - at the far bands that is up to ~12 seconds per car, and the game
+    often times out at 300 frames. 0.3.9 fires the game's own create native
+    directly for many entities at once (up to two dozen in flight), preloads the
+    model first, and lets the game build them in parallel. The enable prefill
+    fills your block in seconds instead of minutes, and the streets keep stocking
+    while you drive.
+  * NO MORE GHOST CARS. A timed-out spawn task used to complete LATER as an
+    entity no Dead City list knew about - an unstreamed low-poly car that
+    vanished when you touched it. The new collector reaps EVERY create it
+    issued: when the game finishes one it adopts it (mission entity, dressed,
+    counted) or removes it, so nothing half-built is ever left standing.
+  * THE STREETS STAY EMPTY. Because a spawn job no longer waits on the game's
+    stream, jobs finish in a frame and the 2-second sweep actually runs - the
+    NPCs and random street scenes you used to see linger until you got close are
+    swept on schedule.
+  * REFUSALS ARE FORGIVEN. The game refuses creates when its spawn system is
+    saturated - that is the SYSTEM's problem, not the model's. A refusal now only
+    counts against a model when other spawns are landing in the same moment; the
+    blacklist self-heals (a blacklisted model gets another chance every 10 s), so
+    a flood no longer kills all three zombie models for the session.
+  * MEMORIES SURVIVE A REFUSAL. A recalled car or zombie whose create is refused
+    has its memory record put back for a later pass, so a transient refusal never
+    loses a remembered car or the dead where they fell.
 
 --------------------------------------------------------------------------------
  WHAT IS NEW IN 0.3.8 (2026-12-19/20) — the smooth-everywhere pass
@@ -550,10 +579,11 @@ STATUS
    default) sweeps every ped except yours, Dead City's and a story mission's.
    Make sure it is ON (and Empty Streets too). The vehicles a scene leaves
    behind stay as loot, per the parked-cars rule.
-* Cars or zombies not appearing: since 0.3.8 enabling FILLS YOUR BLOCK first - for the
-  first 20 seconds every band works close (parked cars and traffic from 25 m out,
-  roadblocks from 40 m, the dead across 30..250 m), so the neighbourhood is a dead
-  city right away. After that the no-pop-in bands apply: fresh cars, traffic and
+* Cars or zombies not appearing: since 0.3.9 enabling FILLS YOUR BLOCK first - the async
+  spawn pipeline fills it in SECONDS (many creates in flight at once), and every band
+  works close (parked cars and traffic from 25 m out, roadblocks from 40 m, the dead
+  across 30..250 m), so the neighbourhood is a dead city right away. Once the counts
+  are met the no-pop-in bands apply: fresh cars, traffic and
   roadblocks come 150-200 m out on real roads, never at your feet and never in the
   water; the living zombie count is topped up on the ~250 m circle (230-270 m,
   v3.5); and the memories you left behind return exactly where they fell. Move a
@@ -562,10 +592,11 @@ STATUS
   those are ViceHook spawn tasks that timed out at 300 frames and completed
   LATER - a car appeared that no Dead City list ever got, was never made a mission
   entity and was never dressed: an unstreamed proxy the game deletes on contact.
-  Fixed in v0.3.8 from both ends: the mod backs off while the game stalls (so the
-  queue never fills), and it asks for fewer, better-placed cars. If you still see
-  one it is a leftover of a stall that began before the back-off engaged; driving
-  away and back replaces it.
+  Fixed in v0.3.9 from the root: the mod now fires its own create natives and REAPS
+  every one it issued - when the game finishes a create (or times out) the entity is
+  adopted or removed by the mod itself, so nothing half-built is ever left standing.
+  0.3.8's back-off (fewer, better-placed cars while the game stalls) still applies as
+  a fallback. If you still see one, report it with the log.
 * Stutter / low fps while driving (v3.7 and earlier): the tick itself cost up to
   120 ms in a full city (the "tick took" lines in ViceHook.log). Fixed in v0.3.8 -
   the placement probes read a cache and the memory-record scans are arithmetic.
@@ -588,7 +619,10 @@ STATUS
     up. Fixed in v3.7: a spawn call is timed - a genuine refusal returns in
     about a frame, a stall burns 300 - and only a genuine refusal counts
     toward the blacklist. A blacklisted model's memories are now forgotten
-    once, silently, instead of re-failing every pass.
+    once, silently, instead of re-failing every pass. 0.3.9 goes further: the async
+    pipeline fires many creates at once (no 300-frame stalls to count), a refusal
+    only counts against a model when other spawns are landing in the same moment,
+    and the blacklist self-heals so a flood cannot kill all three zombie models.
  * The city used to stay empty when you drove away (v2.9 and earlier):
    zombie discovery formed only one small knot per 250 m, so the streets
    ahead stayed empty and the city drained into memories. Fixed in v3.0 -

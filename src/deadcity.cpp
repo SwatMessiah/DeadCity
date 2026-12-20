@@ -215,6 +215,7 @@
 
 #include "natives.h"  // ViceHook SDK: pulls in nativecaller.h (vh::invoke) and main.h (spawnPed & co)
 #include <xinput.h>   // XINPUT_GAMEPAD_Y — the whistle button, read through ViceHook's getPadState
+#include <intrin.h>   // __readgsqword — the async create pipeline reads the game's TLS block (0.3.9)
 
 #ifdef DC_STANDALONE
 #include <deque>       // the standalone worker fiber's job queue
@@ -233,7 +234,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.8";
+const char kDeadCityVersion[] = "0.3.9";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -492,7 +493,11 @@ bool spawnThrottled() { return g_tNow < g_spawnBackoffUntil; }
 // no-pop-in steady ones (150..200 m traffic/parked/roadblocks, 230..270 m zombies) — the rule that
 // keeps a car from appearing in front of the camera while driving (item 30) stays exactly as it was
 // for everything that happens later.
-const double kPrefillSec = 20.0;
+// v0.3.9: 20 -> 120 s. The async create pipeline fills far faster than the old synchronous spawns,
+// so the counts are usually met well inside the window — but a slow stream (the game still has to
+// build what was asked for) should not cut the prefill short while the block is still empty. The
+// window is a CAP, not a fixed duration: the moment carsDone && trafDone && zomDone, prefill ends.
+const double kPrefillSec = 120.0;
 bool g_prefill = false;
 double g_prefillUntil = 0;
 void prefillStart() { g_prefill = true; g_prefillUntil = g_tNow + kPrefillSec; }
@@ -835,6 +840,9 @@ struct Block {
     Model* pmodel[6] = {};
     int nProps;
     int tag = 0;  // v3.8: stable identity for the spot cache (a block never blocks its own build)
+    double bornAt = 0;  // 0.3.9: when the record was pushed (issue time) — an EMPTY block whose
+                        // creates were refused or are still in flight is erased after a grace period
+                        // (blockPass); a late create re-creates it through blockEnsure.
 };
 struct Zom {
     Ped p;
@@ -1036,6 +1044,48 @@ const float kSpotGap = 3.5f;
 // 2.5 m keeps every spawned car clear of every prop, live and remembered.
 const float kPropGap = 2.5f;
 
+// ---------------------------------------------------------------- the async create pipeline (0.3.9)
+// One in-flight entity create. The batches below ISSUE these (fire the game's create native, pin the
+// task, queue it — no waiting); the tick's collectCreates() reaps the finished ones and adopts or
+// deletes them. The struct carries everything an adoption needs (the model, the spot, the dress, the
+// memory record to re-insert if the game refuses) so nothing has to be looked up later.
+enum {
+    CK_CAR_FRESH,      // a parked car (spawnCarBatch)
+    CK_TRAF_FRESH,     // an abandoned traffic car (spawnTrafficBatch)
+    CK_BLK_FRESH_CAR,  // a roadblock's police car (spawnBlockBatch)
+    CK_BLK_FRESH_PROP, // a roadblock barrier / cone (spawnBlockBatch)
+    CK_ZOM_FRESH,      // a wandering zombie (spawnZomBatch)
+    CK_ZOM_WAVE,       // a wave zombie running at the noise (spawnWaveBatch)
+    CK_ZOM_RECALL,     // a remembered zombie re-enabled (recallBatch)
+    CK_VEH_RECALL,     // a remembered car re-enabled (vehRecallBatch, kinds 0/1)
+    CK_BLK_RECALL_CAR, // a remembered roadblock's car (vehRecallBatch, kind 2)
+    CK_BLK_RECALL_PROP // a remembered roadblock prop (vehRecallBatch, kind 2)
+};
+struct Pending {
+    int kind = 0;
+    Model* model = nullptr;  // ZModel* for the zombie kinds (both carry name/key/fails)
+    Vector3 pos{};
+    float heading = 0.f;
+    // Per-kind payload — only the fields the kind reads are meaningful:
+    Vehicle replace{};      // CK_CAR_FRESH: the ambient car deleted when the new one lands
+    bool police = false;    // CK_CAR_FRESH: the police roll (preset + Car.police)
+    int blockTag = 0;       // CK_BLK_*: the block record this part belongs to
+    Vector3 noise{};        // CK_ZOM_WAVE: where the noise was
+    bool wasDead = false;   // CK_ZOM_RECALL: re-lay the body exactly where it fell
+    uint8_t recKind = 0;    // CK_VEH_RECALL: 0 parked / 1 traffic
+    bool fixed = true;      // recall dress state
+    int burstTyre = -1;
+    int openDoor = -1;
+    ZRec zrec{};            // CK_ZOM_RECALL: the record — re-inserted if the game refuses
+    VRec vrec{};            // CK_VEH_RECALL / CK_BLK_RECALL_*: the same
+    // Engine state:
+    uint64_t task = 0;        // the create native's return — the game's task object
+    uint64_t holder[4] = {};  // the strong-handle holder (holder[0] = the handle, 0 = unpinned)
+    double issuedAt = 0;
+    double lateAt = 0;        // > 0: still running past kLateSec — on the late list
+};
+std::vector<Pending> g_pending;
+
 // ---------------------------------------------------------------- spot occupancy cache (v3.8)
 // spotFree() used to walk the live lists with a native call per entity (exists() + coords() are both
 // natives) — about 800 calls per query. That is fine once per spawn, but managerPass asked it twice
@@ -1076,6 +1126,14 @@ void spotRebuild() {
     if (mv.valid() && exists(mv)) { const Vector3 p = coords(mv); g_spot.push_back({p.x, p.y, 0, 0}); }
     const Vehicle lv = PLAYER::GET_PLAYERS_LAST_VEHICLE();
     if (lv.valid() && exists(lv)) { const Vector3 p = coords(lv); g_spot.push_back({p.x, p.y, 0, 0}); }
+    // v0.3.9: in-flight creates reserve their spots too. The entity does not exist yet (the create
+    // task is still running), so a rebuild from the live lists would drop the reservation and a
+    // fresh spawn could take the spot out from under a car that is still streaming — the two would
+    // then land on top of each other and burst apart (the v2.7 problem, reborn).
+    for (const Pending& p : g_pending) {
+        const bool prop = (p.kind == CK_BLK_FRESH_PROP || p.kind == CK_BLK_RECALL_PROP);
+        g_spot.push_back({p.pos.x, p.pos.y, static_cast<uint8_t>(prop ? 1 : 0), p.blockTag});
+    }
     g_spotAt = g_tNow;
     g_spotDirty = false;
 }
@@ -1831,6 +1889,604 @@ void applyPolicePreset(Model* m, Vehicle& out) {
     for (int f = 0; f < 5; ++f) WAIT(0);
 }
 
+// ---------------------------------------------------------------- the async create pipeline (0.3.9)
+// The owner's 0.3.8 log (10:36-10:51) proved what the old pipeline could not do: ViceHook's
+// spawnPed/spawnVehicle/spawnObject BLOCK the calling fiber in a 300-frame scriptWait loop while
+// the game's create task waits for the MODEL to stream — and the far spawn bands (150..270 m) are
+// exactly where nothing is streamed yet. Every create burned the full timeout (28 "spawnPed: not
+// done after 300 frames" in that session: one zombie per ~12 s), the timed-out tasks stayed
+// pinned and completed LATER as untracked ghost cars, and the constantly-running jobs starved the
+// 2 s sweep of NPCs (it ran on ~11 % of its passes — "I still see NPC walking around").
+//
+// The fix is Dead City's own async pipeline, used by BOTH builds (the standalone has no Kerosene
+// spawn API either): the batches ISSUE a create — fire the game's create native exactly the way
+// ViceHook's spawn.cpp does (token lookup, nativeInit/nativePush64/nativeCall, pin the task through
+// the engine's strong-handle helper), push it to g_pending, and return in ONE frame. The tick's
+// collectCreates() reaps the finished tasks (status 5 -> unpin -> error at +0x20 / entity at +0x28)
+// and adopts or deletes them; creates still running past kLateSec move to the late list and are
+// watched up to kLateMax, which kills the ghost cars for good (every late entity is adopted or
+// deleted — nothing completes untracked any more). In-flight creates count against every cap and
+// reserve their spot (spotRebuild), so nothing over-issues or stacks.
+//
+// The model preload (warmModels, leonida's loadModel pattern for the whole table) is the other
+// half: the create task waits for its model, so requesting every model up front — in parallel,
+// once — means the tasks find their model ready and complete in a few frames instead of 300.
+//
+// Everything here runs on a script fiber: the issue path inside the spawn jobs (worker fiber, may
+// WAIT) and collectCreates on the tick (UI fiber — Kerosene's rule: the UI fiber never waits, so
+// the adoptions are WAIT-free and the police preset, which needs settle frames, goes through
+// presetLater, a worker job). The engine addresses are build 1.0.2.1's (ViceHook's spawn.cpp);
+// createPipeOk() falls back to the synchronous spawns on any other build, so nothing breaks.
+const uint32_t kViceBuild = 1794606036;
+const size_t kPinRva = 0x381A110, kUnpinRva = 0x205D410;  // strong handle helpers: (holder, task) / (holder)
+const uint64_t kTaskObject = 0x5A67CA801EB43EC7ull, kTaskVehicle = 0xB160382E3F59FF92ull,
+               kTaskPed = 0x50C400F33D4A0D55ull;
+const uint64_t kCreateObject = 0xB5D931480F975EE7ull, kCreateVehicle = 0xE964952958DEF7B3ull,
+               kCreatePed = 0x84FAC91ED5FE7B56ull;
+const uint64_t kRequestModel = 0x9DB903CF05D701C5ull, kHasModelLoaded = 0x622A2E49ED7C4747ull;
+
+const int kCreateMax = 24;       // in-flight creates: the game's create system is capacity-parallel
+                                 // (Kerosene 0.13.1: "when room came back every one of them landed"),
+                                 // so this is the throughput throttle, not a serialization
+const double kLateSec = 20.0;    // a task still running past this is on the late list (logged)
+const double kLateMax = 600.0;   // a late task older than this is given up on (its handle stays pinned)
+const int kLateBackoff = 8;      // this many late tasks = the game is drowning: back the mod off
+const double kRefuseWindow = 5.0;  // a refusal only counts against its model when something else
+                                   // was landing in the same window (see noteFail)
+const double kDecaySec = 10.0;      // the blacklist self-heal interval
+const double kBlockGrace = 10.0;    // an empty block record survives this long, then goes (blockPass)
+const int kWarmFrames = 90;         // model preload: bounded wait, then issue anyway
+
+// SEH-guarded reads of the game's memory (ViceHook's spawn.cpp, same guards). readablePtr already
+// VirtualQuery-guards; the __try catches a read that passes the query but still faults.
+bool memRd(uint64_t p, void* out, size_t n) {
+    if (!readablePtr(p, n)) return false;
+    __try {
+        memcpy(out, reinterpret_cast<void*>(p), n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+// The game's TLS block for this thread (VIctory moves the game's TLS slots 16 entries up).
+uint8_t* gameBlock() { return *reinterpret_cast<uint8_t**>(__readgsqword(0x58) + 0x80); }
+// The calling script program, as the task builder finds it: [block + 0x1478]->vtbl[4]().
+uint64_t currentProgram() {
+    __try {
+        auto ctx = *reinterpret_cast<uint8_t**>(gameBlock() + 0x1478);
+        if (!ctx) return 0;
+        auto fn = (*reinterpret_cast<uint64_t* (***)(void*)>(ctx))[4];
+        return reinterpret_cast<uint64_t>(fn(ctx));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+// This program's token for a task type: the type ranges are 24-byte entries {module, ?, first, end}
+// at program +0x148 (count at +0x144); a module's 136-byte type records are at [module + 0x30].
+// (ViceHook's tokenFor, verbatim — the same program on both builds has the create task types.)
+uint32_t tokenFor(uint64_t typeHash) {
+    static uint64_t cachedProgram, cachedHash;
+    static uint32_t cachedToken;
+    const uint64_t prog = currentProgram();
+    uint64_t tab = 0;  // written by memRd — must not be const (the combined declaration made it const)
+    if (prog && prog == cachedProgram && typeHash == cachedHash) return cachedToken;
+    uint32_t count = 0;
+    if (!prog || !memRd(prog + 0x148, &tab, 8) || !memRd(prog + 0x144, &count, 4)) return 0;
+    static uint8_t buf[136 * 4096];  // a type range can span up to 4096 records (ViceHook's size)
+    for (uint32_t i = 0; i < count && i < 64; ++i) {
+        struct { uint64_t mod, x; uint32_t base, end; } e;
+        uint64_t recs = 0;
+        if (!memRd(tab + i * 24ull, &e, 24) || !memRd(e.mod + 0x30, &recs, 8)) continue;
+        for (uint32_t first = e.base; first < e.end; first += 4096) {
+            const uint32_t n = e.end - first < 4096 ? e.end - first : 4096;
+            if (!memRd(recs + (first - e.base) * 136ull, buf, (size_t)n * 136ull)) break;
+            for (uint32_t k = 0; k < n; ++k)
+                if (*reinterpret_cast<uint64_t*>(buf + k * 136 + 0x10) == typeHash) {
+                    cachedProgram = prog; cachedHash = typeHash; cachedToken = first + k;
+                    return cachedToken;
+                }
+        }
+    }
+    return 0;
+}
+uint64_t engineCall(size_t rva, void* a, void* b) {
+    __try {
+        reinterpret_cast<void (*)(void*, void*)>(static_cast<uint8_t*>(getGameBase()) + rva)(a, b);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+}
+// Where a strong handle points now (the GC moves objects): [block + 0x1470] -> [+0x1610] + slot *
+// [+0x161C], each slot `object | 1 << 56`. (ViceHook's resolveStrong.)
+uint64_t resolveStrong(uint32_t handle) {
+    __try {
+        auto ctx = *reinterpret_cast<uint8_t**>(gameBlock() + 0x1470);
+        const uint64_t slots = *reinterpret_cast<uint64_t*>(ctx + 0x1610);
+        const uint32_t stride = *reinterpret_cast<uint32_t*>(ctx + 0x161C);
+        uint64_t v = 0;
+        if (!memRd(slots + ((handle >> 4) & 0xFFFFFF) * static_cast<uint64_t>(stride), &v, 8)) return 0;
+        return v & 0x00FFFFFFFFFFFFFFull;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+bool g_createBroken = false;  // set once the pipeline is known unusable: every spawn takes the sync path
+bool g_createWarned = false;
+bool createPipeOk() {
+    if (g_createBroken) return false;
+    if (getGameVersion() != kViceBuild) {
+        g_createBroken = true;
+        queueMsg(KEROSENE_LOG_WARNING,
+                 "Dead City: the async spawn pipeline needs build 1.0.2.1 — using the synchronous spawns");
+        return false;
+    }
+    return true;
+}
+// The task a create native returned: pin it (a running task released early corrupts the heap —
+// ViceHook's own finding, spawn.cpp). The create natives are fired cell-for-cell the way its
+// spawn.cpp does it, right below.
+bool createPin(uint64_t task, uint64_t holder[4]) {
+    if (!task || !readablePtr(task, 0x40)) return false;
+    if (engineCall(kPinRva, holder, reinterpret_cast<void*>(task))) return false;
+    return static_cast<uint32_t>(holder[0]) != 0;
+}
+// The three create-native call shapes, copied cell-for-cell from ViceHook's spawn.cpp (build
+// 1.0.2.1). Each returns the task pointer through p.task and pins it.
+bool issueVehicleCreate(Pending& p) {
+    const uint32_t token = tokenFor(kTaskVehicle);
+    if (!token) {
+        if (!g_createWarned) { g_createWarned = true; queueMsg(KEROSENE_LOG_WARNING, "Dead City: no vehicle task type in this script program"); }
+        return false;
+    }
+    uint64_t cells[14] = {p.model->key, 0, 0, 0xFFFFFFFF00000000ull};
+    memcpy(&cells[4], &p.pos, 12);
+    memcpy(&cells[6], &p.heading, 4);
+    cells[7] = 0x10100;
+    cells[10] = 0xBF80000000000000ull;
+    cells[13] = token;
+    nativeInit(kCreateVehicle);
+    for (uint64_t c : cells) nativePush64(c);
+    p.task = nativeCall()[0];
+    return createPin(p.task, p.holder);
+}
+bool issuePedCreate(Pending& p) {
+    const uint32_t token = tokenFor(kTaskPed);
+    if (!token) {
+        if (!g_createWarned) { g_createWarned = true; queueMsg(KEROSENE_LOG_WARNING, "Dead City: no ped task type in this script program"); }
+        return false;
+    }
+    uint64_t cells[14] = {p.model->key, 0, 0, 0, 1, 0, 1, 0, 0,
+                          static_cast<uint32_t>(-15793149), 1, 0, 0, token};
+    memcpy(&cells[1], &p.pos, 16);
+    memcpy(&cells[3], &p.heading, 4);
+    nativeInit(kCreatePed);
+    for (uint64_t c : cells) nativePush64(c);
+    p.task = nativeCall()[0];
+    return createPin(p.task, p.holder);
+}
+bool issueObjectCreate(Pending& p) {
+    const uint32_t token = tokenFor(kTaskObject);
+    if (!token) {
+        if (!g_createWarned) { g_createWarned = true; queueMsg(KEROSENE_LOG_WARNING, "Dead City: no object task type in this script program"); }
+        return false;
+    }
+    uint64_t cells[11] = {p.model->key, 0, 0, 0, 1, 0, 0, 0, 0, 0, token};
+    memcpy(&cells[1], &p.pos, 16);
+    nativeInit(kCreateObject);
+    for (uint64_t c : cells) nativePush64(c);
+    p.task = nativeCall()[0];
+    return createPin(p.task, p.holder);
+}
+// Issue one async create and queue it. The caller has checked the in-flight cap and pushed the
+// spot. False when the pipeline is unusable — the caller then falls back to the synchronous spawn.
+bool vissue(Pending& p) {
+    if (!createPipeOk()) return false;
+    bool ok = false;
+    switch (p.kind) {
+        case CK_CAR_FRESH:
+        case CK_TRAF_FRESH:
+        case CK_BLK_FRESH_CAR:
+        case CK_VEH_RECALL:
+        case CK_BLK_RECALL_CAR: ok = issueVehicleCreate(p); break;
+        case CK_ZOM_FRESH:
+        case CK_ZOM_WAVE:
+        case CK_ZOM_RECALL:     ok = issuePedCreate(p); break;
+        case CK_BLK_FRESH_PROP:
+        case CK_BLK_RECALL_PROP: ok = issueObjectCreate(p); break;
+    }
+    if (!ok) return false;
+    p.issuedAt = g_tNow;
+    g_pending.push_back(p);
+    return true;
+}
+// How many creates of each family are in flight — the caps count them exactly like live entities
+// (a batch must not over-issue while the game is still building what was already asked for).
+int pendingCars() {
+    int n = 0;
+    for (const Pending& p : g_pending)
+        if (p.kind == CK_CAR_FRESH || (p.kind == CK_VEH_RECALL && p.recKind == 0)) ++n;
+    return n;
+}
+int pendingTraf() {
+    int n = 0;
+    for (const Pending& p : g_pending)
+        if (p.kind == CK_TRAF_FRESH || (p.kind == CK_VEH_RECALL && p.recKind == 1)) ++n;
+    return n;
+}
+int pendingZoms() {
+    int n = 0;
+    for (const Pending& p : g_pending)
+        if (p.kind == CK_ZOM_FRESH || p.kind == CK_ZOM_WAVE || p.kind == CK_ZOM_RECALL) ++n;
+    return n;
+}
+// The fails cell of a pending's model, whatever the table (Model and ZModel differ in layout —
+// fails sits at a different offset in each — so the zombie kinds are cast back to ZModel*. The
+// pointer itself is the same; only the field offset differs. name/key are at identical offsets.)
+int* failsOf(const Pending& p) {
+    return (p.kind == CK_ZOM_FRESH || p.kind == CK_ZOM_WAVE || p.kind == CK_ZOM_RECALL)
+               ? &reinterpret_cast<ZModel*>(p.model)->fails
+               : &p.model->fails;
+}
+const char* kindName(int kind) {
+    switch (kind) {
+        case CK_CAR_FRESH: return "parked car";
+        case CK_TRAF_FRESH: return "traffic car";
+        case CK_BLK_FRESH_CAR: return "roadblock car";
+        case CK_BLK_FRESH_PROP: return "roadblock prop";
+        case CK_ZOM_FRESH: return "zombie";
+        case CK_ZOM_WAVE: return "wave zombie";
+        case CK_ZOM_RECALL: return "zombie recall";
+        case CK_VEH_RECALL: return "car recall";
+        case CK_BLK_RECALL_CAR: return "roadblock recall car";
+        case CK_BLK_RECALL_PROP: return "roadblock recall prop";
+    }
+    return "create";
+}
+
+// ---------------------------------------------------------------- refusal tolerance (0.3.9)
+// The game refuses creates when its spawn system is saturated (Kerosene's own note: "no room for
+// one more ped with ~120 spawned") — and a refusal is the SYSTEM's problem, not the model's. The
+// old 3-strike blacklist killed models for the whole session on such refusals alone (the v3.7
+// disaster). Now: a refusal counts against its model ONLY when something else was landing in the
+// same kRefuseWindow (the system demonstrably serves — this model's refusal is its own problem);
+// during pure congestion nothing is counted. A success resets the count and marks the system as
+// serving. And the blacklist self-heals: every kDecaySec a blacklisted model drops back to 2 (a
+// probe allowance), so a model refused during a flood gets another chance instead of dying.
+double g_lastGoodSpawn = -1e9;
+void noteFail(int* fails, const char* name, const char* what) {
+    if (g_tNow - g_lastGoodSpawn > kRefuseWindow) return;  // congestion: not the model's fault
+    if (++*fails == 3) queueMsg(KEROSENE_LOG_INFO, "%s: %s refused 3x (blacklisted)", what, name);
+}
+void noteGood(int* fails) {
+    *fails = 0;
+    g_lastGoodSpawn = g_tNow;
+}
+void decayBlacklist() {
+    static double next = 0;
+    if (g_tNow < next) return;
+    next = g_tNow + kDecaySec;
+    auto decay = [](Model* t, size_t n) {
+        for (size_t i = 0; i < n; ++i)
+            if (t[i].fails >= 3) t[i].fails = 2;
+    };
+    decay(g_civilians, sizeof g_civilians / sizeof g_civilians[0]);
+    decay(g_police, sizeof g_police / sizeof g_police[0]);
+    decay(g_barriers, sizeof g_barriers / sizeof g_barriers[0]);
+    decay(g_coneProps, sizeof g_coneProps / sizeof g_coneProps[0]);
+    for (int i = 0; i < 3; ++i)
+        if (g_zombieModels[i].fails >= 3) g_zombieModels[i].fails = 2;
+}
+
+// ---------------------------------------------------------------- the model preload (0.3.9)
+void warmModels() {
+    static bool requested = false;
+    if (!requested) {
+        auto req = [](Model* t, size_t n) {
+            for (size_t i = 0; i < n; ++i) vh::invoke<void>(kRequestModel, t[i].key, false);
+        };
+        req(g_civilians, sizeof g_civilians / sizeof g_civilians[0]);
+        req(g_police, sizeof g_police / sizeof g_police[0]);
+        req(g_barriers, sizeof g_barriers / sizeof g_barriers[0]);
+        req(g_coneProps, sizeof g_coneProps / sizeof g_coneProps[0]);
+        for (int i = 0; i < 3; ++i) vh::invoke<void>(kRequestModel, g_zombieModels[i].key, false);
+        requested = true;
+    }
+    auto allLoaded = [](Model* t, size_t n) {
+        for (size_t i = 0; i < n; ++i)
+            if (!vh::invoke<bool>(kHasModelLoaded, t[i].key)) return false;
+        return true;
+    };
+    const bool zok = vh::invoke<bool>(kHasModelLoaded, g_zombieModels[0].key) &&
+                     vh::invoke<bool>(kHasModelLoaded, g_zombieModels[1].key) &&
+                     vh::invoke<bool>(kHasModelLoaded, g_zombieModels[2].key);
+    if (zok && allLoaded(g_civilians, sizeof g_civilians / sizeof g_civilians[0]) &&
+        allLoaded(g_police, sizeof g_police / sizeof g_police[0]) &&
+        allLoaded(g_barriers, sizeof g_barriers / sizeof g_barriers[0]) &&
+        allLoaded(g_coneProps, sizeof g_coneProps / sizeof g_coneProps[0]))
+        return;
+    for (int f = 0; f < kWarmFrames; ++f) {
+        WAIT(0);
+        const bool zk = vh::invoke<bool>(kHasModelLoaded, g_zombieModels[0].key) &&
+                        vh::invoke<bool>(kHasModelLoaded, g_zombieModels[1].key) &&
+                        vh::invoke<bool>(kHasModelLoaded, g_zombieModels[2].key);
+        if (zk && allLoaded(g_civilians, sizeof g_civilians / sizeof g_civilians[0]) &&
+            allLoaded(g_police, sizeof g_police / sizeof g_police[0]) &&
+            allLoaded(g_barriers, sizeof g_barriers / sizeof g_barriers[0]) &&
+            allLoaded(g_coneProps, sizeof g_coneProps / sizeof g_coneProps[0]))
+            return;
+    }
+    // Stragglers: issue anyway — the create task waits for its model and the collector reaps it
+    // whenever the game gets to it (the late list).
+}
+
+// ---------------------------------------------------------------- the deferred police preset
+// The preset swap wants settle frames around it (applyPolicePreset WAITs), and the UI fiber never
+// waits — so completed police cars queue their preset here and a worker job applies it. The swap
+// takes the vector by swap: a new request during the job's WAIT goes into a fresh vector and posts
+// a new job (the flag is cleared right after the swap, so nothing is ever stranded).
+// The request carries the car's dress state: the old synchronous order was preset -> restoreDress
+// -> open door, and the preset swap may reset the vehicle's condition, so the job re-applies the
+// dress and the open door AFTER the swap — the final state is exactly what the sync path produced.
+void keepZom(Ped& z);   // defined with the zombie machinery below (the adoptions call them)
+void zombieTask(Zom& z);
+struct PresetReq {
+    Vehicle v;
+    Model* m = nullptr;
+    bool fixed = true;
+    int burstTyre = -1;
+    int openDoor = -1;
+};
+std::vector<PresetReq> g_presetQ;
+bool g_presetJobPending = false;
+void presetJobFn(void*) {
+    std::vector<PresetReq> q;
+    q.swap(g_presetQ);
+    g_presetJobPending = false;
+    for (PresetReq& r : q) {
+        if (!exists(r.v)) continue;  // destroyed or cleared while queued
+        applyPolicePreset(r.m, r.v);
+        restoreDress(r.v, r.fixed, r.burstTyre);
+        if (r.openDoor >= 0) VEHICLE::SET_VEHICLE_DOOR_OPEN(r.v, r.openDoor, FALSE, TRUE);
+    }
+}
+void presetLater(const Vehicle& v, Model* m, bool fixed, int burstTyre, int openDoor) {
+    if (!m || !m->preset || nativeExists(kApplyPreset) == 0) return;
+    g_presetQ.push_back({v, m, fixed, burstTyre, openDoor});
+    if (!g_presetJobPending && postJob("Dead City: police preset", presetJobFn)) g_presetJobPending = true;
+}
+
+// ---------------------------------------------------------------- block records by tag
+// A roadblock is built across several creates (the car, then its row); they all carry the block's
+// tag. The block record is pushed at ISSUE time (so its spot is reserved and its parts land in a
+// record that exists), but a refused build or a grace-erased empty record means a part can arrive
+// at a tag with no record — blockEnsure re-creates it.
+Block* blockByTag(int tag) {
+    for (Block& b : g_blocks)
+        if (b.tag == tag) return &b;
+    return nullptr;
+}
+Block& blockEnsure(int tag) {
+    Block* b = blockByTag(tag);
+    if (b) return *b;
+    Block nb{};
+    nb.car = Entity{};
+    nb.nProps = 0;
+    nb.tag = tag;
+    nb.bornAt = g_tNow;
+    g_blocks.push_back(nb);
+    return g_blocks.back();
+}
+
+// ---------------------------------------------------------------- the adoptions (WAIT-free)
+// Every completed create lands here. None of them waits (the UI fiber runs the collector), so the
+// police preset goes through presetLater. The model's fail count is reset by the caller (noteGood)
+// before these run; the record re-insertion on refusal is the caller's too.
+void adoptCarFresh(Vehicle v, const Pending& p) {
+    keepCar(v);
+    bool fixed = true;
+    int burstTyre = -1;
+    dressCar(v, &fixed, &burstTyre);
+    const int openDoor = openRandomDoor(v);
+    if (p.police) presetLater(v, p.model, fixed, burstTyre, openDoor);  // the job re-dresses after the swap
+    Car c;
+    c.v = v;
+    c.police = p.police;
+    c.m = p.model;
+    c.fixed = fixed;
+    c.burstTyre = burstTyre;
+    c.openDoor = openDoor;
+    g_cars.push_back(c);
+    Vehicle repl = p.replace;  // p is const and deleteEntity clears its argument: work on a copy
+    if (repl.valid()) deleteEntity(repl);  // our car took the street spot (v2.9 path 0)
+}
+void adoptTrafFresh(Vehicle v, const Pending& p) {
+    keepCar(v);  // engine off: abandoned, not driving — full physics, it just never moves itself
+    bool fixed = true;
+    int burstTyre = -1;
+    dressCar(v, &fixed, &burstTyre);
+    const int openDoor = openRandomDoor(v);
+    Traf t;
+    t.v = v;
+    t.m = p.model;
+    t.fixed = fixed;
+    t.burstTyre = burstTyre;
+    t.openDoor = openDoor;
+    g_traf.push_back(t);
+}
+void adoptBlockFreshCar(Vehicle v, const Pending& p) {
+    Block& b = blockEnsure(p.blockTag);
+    keepCar(v);
+    bool fixed = true;
+    int burstTyre = -1;
+    dressCar(v, &fixed, &burstTyre);  // the Car State setting dresses the roadblock cars too
+    b.car = v;
+    b.fixed = fixed;
+    b.burstTyre = burstTyre;
+    b.openDoor = openRandomDoor(v);  // the open-door rule covers every spawned car
+    if (p.model) b.m = p.model;
+    presetLater(v, p.model, fixed, burstTyre, b.openDoor);  // the job re-dresses after the swap
+}
+void adoptPropInto(Block& b, Entity e, Model* m) {
+    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(e, TRUE, TRUE);
+    ENTITY::SET_ENTITY_VISIBLE(e, TRUE);
+    if (b.nProps < 6) {
+        b.props[b.nProps] = e;
+        b.pmodel[b.nProps] = m;
+        ++b.nProps;
+    } else {
+        deleteEntity(e);  // the row is full: the extra prop goes
+    }
+}
+void adoptBlockFreshProp(Entity e, const Pending& p) {
+    adoptPropInto(blockEnsure(p.blockTag), e, p.model);
+}
+void adoptZom(Ped e, const Pending& p, int state) {
+    keepZom(e);
+    Zom z;
+    z.p = e;
+    z.m = reinterpret_cast<ZModel*>(p.model);  // the pending's model is this zombie's ZModel* (see failsOf)
+    z.state = state;
+    z.noisePos = p.noise;  // the player's spot at issue time (CK_ZOM_FRESH) or the noise (CK_ZOM_WAVE)
+    z.nextTask = g_tNow + rndF(0.5, 2.0);
+    z.dead = false;
+    zombieTask(z);
+    g_zoms.push_back(z);
+}
+void adoptZomRecall(Ped e, const Pending& p) {
+    keepZom(e);
+    Zom z;
+    z.p = e;
+    z.m = reinterpret_cast<ZModel*>(p.model);  // the pending's model is this zombie's ZModel* (see failsOf)
+    z.state = 0;
+    z.noisePos = p.pos;
+    z.nextTask = g_tNow + rndF(0.5, 2.0);
+    if (p.wasDead) {
+        // Re-lay the body exactly where it fell (leonida's finishOff recipe): ragdoll on, blocking
+        // flags cleared, then the kill. It follows the normal corpse rules from here.
+        PED::SET_PED_CAN_RAGDOLL(e, TRUE);
+        PED::CLEAR_RAGDOLL_BLOCKING_FLAGS(e, 0x7FFFFFFF);
+        PED::APPLY_DAMAGE_TO_PED(e, 100000, 0, me(), FALSE, 0);
+        if (ENTITY::GET_ENTITY_HEALTH(e) > 0) ENTITY::SET_ENTITY_HEALTH(e, 0, Entity{}, FALSE, FALSE);
+        z.dead = true;
+        z.diedAt = g_tNow;
+        ++g_zomsDown;
+    } else {
+        z.dead = false;
+        zombieTask(z);
+    }
+    g_zoms.push_back(z);
+}
+void adoptVehRecall(Vehicle v, const Pending& p) {
+    keepCar(v);
+    restoreDress(v, p.fixed, p.burstTyre);
+    if (p.openDoor >= 0) VEHICLE::SET_VEHICLE_DOOR_OPEN(v, p.openDoor, FALSE, TRUE);
+    if (p.recKind == 0) presetLater(v, p.model, p.fixed, p.burstTyre, p.openDoor);
+    if (p.recKind == 0) {
+        Car c;
+        c.v = v;
+        c.police = p.model->preset != 0;
+        c.m = p.model;
+        c.fixed = p.fixed;
+        c.burstTyre = p.burstTyre;
+        c.openDoor = p.openDoor;
+        g_cars.push_back(c);
+    } else {
+        Traf t;
+        t.v = v;
+        t.m = p.model;
+        t.fixed = p.fixed;
+        t.burstTyre = p.burstTyre;
+        t.openDoor = p.openDoor;
+        g_traf.push_back(t);
+    }
+}
+void adoptBlockRecallCar(Vehicle v, const Pending& p) {
+    Block& b = blockEnsure(p.blockTag);
+    keepCar(v);
+    restoreDress(v, p.fixed, p.burstTyre);
+    if (p.openDoor >= 0) VEHICLE::SET_VEHICLE_DOOR_OPEN(v, p.openDoor, FALSE, TRUE);
+    b.car = v;
+    b.m = p.model;
+    b.fixed = p.fixed;
+    b.burstTyre = p.burstTyre;
+    b.openDoor = p.openDoor;
+    presetLater(v, p.model, p.fixed, p.burstTyre, p.openDoor);
+}
+void adoptBlockRecallProp(Entity e, const Pending& p) {
+    adoptPropInto(blockEnsure(p.blockTag), e, p.model);
+}
+
+// ---------------------------------------------------------------- the collector (runs on the tick)
+void collectCreates() {
+    int late = 0;
+    for (size_t i = 0; i < g_pending.size();) {
+        Pending p = g_pending[i];  // a copy: an adoption may push into the lists (lateAt is written
+                                   // through the index below — the copy's field is not the live one)
+        uint64_t q[8] = {};
+        const uint64_t at = resolveStrong(static_cast<uint32_t>(p.holder[0]));
+        const bool readable = at != 0 && memRd(at, q, sizeof q);
+        const int status = readable ? (int)((q[2] >> 16) & 0xFF) : 3;  // unreadable: treat as running
+        if (status != 5) {
+            // Still running — or the handle does not resolve (yet). KEEP WATCHING: erasing here
+            // would orphan the entity the moment it lands, which is the ghost-car problem itself.
+            // The late rules cap the watch; a given-up handle stays pinned (ViceHook's own
+            // post-timeout behaviour — a small, bounded leak).
+            if (g_pending[i].lateAt == 0 && g_tNow - p.issuedAt > kLateSec) {
+                g_pending[i].lateAt = g_tNow;
+                queueMsg(KEROSENE_LOG_INFO, "create: %s still running after %.0f s - watching it",
+                         kindName(p.kind), g_tNow - p.issuedAt);
+            }
+            if (g_pending[i].lateAt && g_tNow - g_pending[i].lateAt > kLateMax) {
+                g_pending.erase(g_pending.begin() + (long)i);
+                continue;
+            }
+            if (g_pending[i].lateAt) ++late;
+            ++i;
+            continue;
+        }
+        // Done: release the pin — only once it is done, an early release corrupted the heap.
+        engineCall(kUnpinRva, p.holder, nullptr);
+        const bool refused = (q[4] != 0);
+        Entity ent;
+        ent.a = q[5];
+        ent.b = q[6];
+        g_pending.erase(g_pending.begin() + (long)i);
+        if (!g_masterOn) {  // landed after the city was handed back: it goes with it
+            if (ent.valid()) deleteEntity(ent);
+            continue;
+        }
+        if (refused || !ent.valid()) {
+            if (p.model) noteFail(failsOf(p), p.model->name, kindName(p.kind));
+            // The memories come back: a refused recall re-inserts its record for a later pass. The
+            // spawn sites consumed the record at ISSUE time (exactly like the old synchronous code
+            // consumed it on success); a refusal is the only path that puts it back. A roadblock's
+            // record is NOT re-inserted (old recallBlock consumed it once ANY part spawned — a
+            // fully refused build leaves an empty record that blockPass grace-erases).
+            if (p.kind == CK_ZOM_RECALL) g_recs.push_back(p.zrec);
+            else if (p.kind == CK_VEH_RECALL) g_vrecs.push_back(p.vrec);
+            continue;
+        }
+        if (p.model) noteGood(failsOf(p));
+        switch (p.kind) {
+            case CK_CAR_FRESH: adoptCarFresh(ent, p); break;
+            case CK_TRAF_FRESH: adoptTrafFresh(ent, p); break;
+            case CK_BLK_FRESH_CAR: adoptBlockFreshCar(ent, p); break;
+            case CK_BLK_FRESH_PROP: adoptBlockFreshProp(ent, p); break;
+            case CK_ZOM_FRESH: adoptZom(ent, p, 0); break;
+            case CK_ZOM_WAVE: adoptZom(ent, p, 1); break;
+            case CK_ZOM_RECALL: adoptZomRecall(ent, p); break;
+            case CK_VEH_RECALL: adoptVehRecall(ent, p); break;
+            case CK_BLK_RECALL_CAR: adoptBlockRecallCar(ent, p); break;
+            case CK_BLK_RECALL_PROP: adoptBlockRecallProp(ent, p); break;
+        }
+    }
+    // A deep late list means the game's create system is drowning: back the whole mod off (the
+    // v3.8 throttle reads g_spawnBackoffUntil) instead of forcing more creates into it.
+    if (late >= kLateBackoff) g_spawnBackoffUntil = g_tNow + kBackoffSec;
+}
+
 void spawnCarBatch(int budget) {
     if (!g_masterOn || !g_carsOn) return;  // paused or toggled off while this job was queued: spawn nothing
     static bool presetWarned = false;
@@ -1838,7 +2494,8 @@ void spawnCarBatch(int budget) {
         presetWarned = true;
         queueMsg(KEROSENE_LOG_WARNING, "police preset native missing: police cars will spawn plain");
     }
-    for (int i = 0; i < budget && g_cars.size() < 256; ++i) {
+    warmModels();  // v0.3.9: preload the model tables once (this job's fiber may WAIT — that is the point)
+    for (int i = 0; i < budget && (int)g_cars.size() + pendingCars() < 256; ++i) {
         if (!g_masterOn) return;  // v3.1: paused mid-batch — stop, do not leave stragglers behind
         const Ped p = me();
         if (!exists(p)) return;
@@ -1855,6 +2512,25 @@ void spawnCarBatch(int budget) {
         float heading;
         Vehicle replace;
         if (!placeCar(pos, heading, replace)) continue;  // a placement problem, not a model problem
+        // v0.3.9: the async issue path — fire the create, pin the task, return in ONE frame. The
+        // collector on the tick adopts the car when the task lands (or deletes it if the game refused).
+        // The old synchronous spawnVehicleT blocked this fiber up to 300 frames per car at the far
+        // bands (the owner's "1 car every few seconds" + the ghost cars); this is the fix.
+        if (createPipeOk()) {
+            if ((int)g_pending.size() >= kCreateMax) break;  // the create system is busy: the collector reaps soon
+            Pending q;
+            q.kind = CK_CAR_FRESH;
+            q.model = m;
+            q.pos = pos;
+            q.heading = heading;
+            q.police = wantPolice;
+            q.replace = replace;
+            if (vissue(q)) {
+                spotPush(pos);  // reserve the spot: the next probe in this batch must see the in-flight car
+                continue;
+            }
+            // the issue failed (no token / pin refused): fall through to the synchronous spawn for this one
+        }
         Vehicle out{};
         if (!spawnVehicleT(m->key, pos, heading, &out)) {
             if (!g_spawnStalled && ++m->fails == 3) queueMsg(KEROSENE_LOG_INFO, "spawnVehicle refused %s (blacklisted)", m->name);
@@ -1967,7 +2643,8 @@ bool roadSpot(const Vector3& c, float lo, float hi, Vector3& pos, float& heading
 
 void spawnTrafficBatch(int budget) {
     if (!g_masterOn || !g_trafficOn) return;  // paused or toggled off while this job was queued: spawn nothing
-    for (int i = 0; i < budget && g_traf.size() < 256; ++i) {
+    warmModels();  // v0.3.9: the model preload (one-time; this fiber may WAIT)
+    for (int i = 0; i < budget && (int)g_traf.size() + pendingTraf() < 256; ++i) {
         if (!g_masterOn) return;  // v3.1: paused mid-batch
         const Ped p = me();
         if (!exists(p)) return;
@@ -1993,6 +2670,19 @@ void spawnTrafficBatch(int budget) {
         pos.x += cosf(heading) * kLaneOff;
         pos.y += sinf(heading) * kLaneOff;
         heading += rndF(-0.18f, 0.18f);  // a small wobble off the lane: abandoned, not parked in formation
+        // v0.3.9: async issue (see spawnCarBatch) — the collector adopts the car when it lands.
+        if (createPipeOk()) {
+            if ((int)g_pending.size() >= kCreateMax) break;
+            Pending q;
+            q.kind = CK_TRAF_FRESH;
+            q.model = m;
+            q.pos = pos;
+            q.heading = heading;
+            if (vissue(q)) {
+                spotPush(pos);
+                continue;
+            }
+        }
         Vehicle out{};
         if (!spawnVehicleT(m->key, pos, heading, &out)) {
             if (!g_spawnStalled && ++m->fails == 3) queueMsg(KEROSENE_LOG_INFO, "traffic: spawnVehicle refused %s (blacklisted)", m->name);
@@ -2076,16 +2766,24 @@ bool placeProp(const Model* m, const Vector3& at, Entity& out) {
 // surface, but a probe keeps the barrier on the tarmac where a node is stale — one call inside a
 // job. A RECALLED prop (Vehicle Memory, v2.5) skips the probe: its recorded position is where the
 // prop actually stood, ground snap included.
-bool spawnProp(const Model* m, const Vector3& at, Entity& out) {
-    Vector3 spot = at;
+// v0.3.9: the snap is factored out (propSpot) so the async issue path can ground-snap at ISSUE time
+// too — the collector adopts a prop exactly where its create was fired, so the snap has to happen
+// before the fire, not after.
+void propSpot(const Vector3& at, Vector3& out) {
+    out = at;
     float gz;
-    if (groundZ(at.x, at.y, at.z + 2.f, &gz) && fabsf(gz - at.z) < 3.f) spot.z = gz + 0.05f;
+    if (groundZ(at.x, at.y, at.z + 2.f, &gz) && fabsf(gz - at.z) < 3.f) out.z = gz + 0.05f;
+}
+bool spawnProp(const Model* m, const Vector3& at, Entity& out) {
+    Vector3 spot;
+    propSpot(at, spot);
     return placeProp(m, spot, out);
 }
 
 void spawnBlockBatch(int budget) {
     if (!g_masterOn || !g_blocksOn) return;  // paused or toggled off while this job was queued: build nothing
     static bool barWarned = false;
+    warmModels();  // v0.3.9: the model preload (one-time; this fiber may WAIT)
     for (int i = 0; i < budget && (int)g_blocks.size() < kBlockMax; ++i) {
         if (!g_masterOn) return;  // v3.1: paused mid-batch
         const Ped p = me();
@@ -2101,11 +2799,20 @@ void spawnBlockBatch(int budget) {
         // across the road is (cos h, sin h).
         const float ux = -sinf(heading), uy = cosf(heading);
         const float wx = cosf(heading), wy = sinf(heading);
+        // v0.3.9: the async issue path. A roadblock is built across several creates (the car, then
+        // its row); each one is fired and pinned in a single frame and the collector adopts the
+        // parts as they land. The block record is pushed at ISSUE time (it always was, v3.2) so the
+        // parts land in a record that exists and the spot is reserved; an empty record whose creates
+        // were refused is grace-erased by blockPass. `pipe` is false on a build the pipeline does
+        // not know (or a broken token/pin) — then the old synchronous spawns below run instead.
+        const bool pipe = createPipeOk() && (int)g_pending.size() < kCreateMax;
+        bool issuedAny = false;  // v0.3.9: did any part of THIS block go through the pipeline?
         Block b{};
         b.car = Entity{};
         b.nProps = 0;
         b.tag = ++g_tagSeq;  // v3.8: the spot cache uses this so the block's own row/cones never
                              // reject each other while every OTHER block still blocks them
+        b.bornAt = g_tNow;  // v0.3.9: the grace clock for an empty record (blockPass)
         g_blocks.push_back(b);  // v3.2: track the block from the START. It used to be pushed only at
                                 // the bottom of the iteration, so a fault (the access violation in the
                                 // owner's log) mid-build skipped that push and orphaned the car and the
@@ -2139,6 +2846,33 @@ void spawnBlockBatch(int budget) {
             // An occupied spot is NOT a model failure: the model is not counted against it.
             if (!spotFree(cp, kSpotGap)) {
                 // car-less block: the tracked car stays invalid, the props below still go down
+            } else if (pipe) {
+                Pending q;
+                q.kind = CK_BLK_FRESH_CAR;
+                q.model = m;
+                q.pos = cp;
+                q.heading = ch;
+                q.blockTag = btag;
+                if (vissue(q)) {
+                    issuedAny = true;
+                    spotPush(cp, false, btag);  // v3.8: the next probe in this batch must see it
+                } else {
+                    // the issue failed: the synchronous spawn below is this block's fallback
+                    if (spawnVehicleT(m->key, cp, ch, &out)) {
+                        keepCar(out);  // engine off, mission entity: no driver, never moves itself
+                        applyPolicePreset(m, out);
+                        bool fixed = true;
+                        int burstTyre = -1;
+                        dressCar(out, &fixed, &burstTyre);  // the Car State setting dresses the roadblock cars too
+                        g_blocks[bi].car = out;
+                        g_blocks[bi].fixed = fixed;
+                        g_blocks[bi].burstTyre = burstTyre;
+                        g_blocks[bi].openDoor = openRandomDoor(out);  // the 15 % open-door rule covers every spawned car
+                        spotPush(cp, false, btag);
+                    } else if (!g_spawnStalled && ++m->fails == 3) {
+                        queueMsg(KEROSENE_LOG_INFO, "roadblock: spawnVehicle refused %s (blacklisted)", m->name);
+                    }
+                }
             } else if (spawnVehicleT(m->key, cp, ch, &out)) {
                 keepCar(out);  // engine off, mission entity: no driver, never moves itself
                 applyPolicePreset(m, out);
@@ -2170,9 +2904,23 @@ void spawnBlockBatch(int budget) {
             // v2.9: the prop must not land inside a live car — the roadblock car itself stands 3 m
             // ahead of the line, but a fresh traffic/parked car can take the spot between here and
             // the car, and a barrier spawning through it looks broken. Skip that one barrier.
-            const Vector3 ppos{pos.x + wx * off, pos.y + wy * off, pos.z};
+            Vector3 ppos{};
+            const Vector3 want{pos.x + wx * off, pos.y + wy * off, pos.z};
+            propSpot(want, ppos);  // v0.3.9: snap at issue time (the collector adopts where fired)
             if (!spotFree(ppos, kPropGap, -1, &g_blocks[bi])) continue;  // v3.2: this block's own row does not block itself
             Entity pe{};
+            if (pipe) {
+                Pending q;
+                q.kind = CK_BLK_FRESH_PROP;
+                q.model = bm;
+                q.pos = ppos;
+                q.blockTag = btag;
+                if (vissue(q)) {
+                    issuedAny = true;
+                    spotPush(ppos, true, btag);  // v3.8: keep the occupancy cache current mid-build
+                    continue;
+                }
+            }
             if (spawnProp(bm, ppos, pe)) {
                 g_blocks[bi].props[g_blocks[bi].nProps] = pe;
                 g_blocks[bi].pmodel[g_blocks[bi].nProps] = bm;  // the memory restores each prop by its own model (v2.5)
@@ -2188,8 +2936,21 @@ void spawnBlockBatch(int budget) {
             if (!cm) break;
             const float side = (k & 1) ? 3.6f : -3.6f;  // flanking the row, ahead and behind
             Entity pe{};
-            const Vector3 at{pos.x + wx * side + ux * rndF(-2.f, 3.f), pos.y + wy * side + uy * rndF(-2.f, 3.f), pos.z};
+            Vector3 at{};
+            propSpot(Vector3{pos.x + wx * side + ux * rndF(-2.f, 3.f), pos.y + wy * side + uy * rndF(-2.f, 3.f), pos.z}, at);
             if (!spotFree(at, kPropGap, -1, &g_blocks[bi])) continue;  // v2.9: never through a live car; v3.2: not this block's own row
+            if (pipe) {
+                Pending q;
+                q.kind = CK_BLK_FRESH_PROP;
+                q.model = cm;
+                q.pos = at;
+                q.blockTag = btag;
+                if (vissue(q)) {
+                    issuedAny = true;
+                    spotPush(at, true, btag);  // v3.8
+                    continue;
+                }
+            }
             if (spawnProp(cm, at, pe)) {
                 g_blocks[bi].props[g_blocks[bi].nProps] = pe;
                 g_blocks[bi].pmodel[g_blocks[bi].nProps] = cm;  // the memory restores each prop by its own model (v2.5)
@@ -2199,7 +2960,10 @@ void spawnBlockBatch(int budget) {
                 queueMsg(KEROSENE_LOG_INFO, "roadblock: spawnObject refused %s (blacklisted)", cm->name);
             }
         }
-        if (!g_blocks[bi].car.valid() && g_blocks[bi].nProps == 0)
+        // v0.3.9: an empty block is only erased at once when NOTHING was issued through the pipeline
+        // (a fully synchronous build that produced nothing). An async build's parts are still in
+        // flight — the record stays and blockPass grace-erases it if every create is refused.
+        if (!issuedAny && !g_blocks[bi].car.valid() && g_blocks[bi].nProps == 0)
             g_blocks.erase(g_blocks.end() - 1);  // nothing built: do not keep an empty record
     }
 }
@@ -2215,6 +2979,15 @@ void blockPass() {
     const Vector3 c = coords(p);
     for (size_t i = 0; i < g_blocks.size();) {
         Block& b = g_blocks[i];
+        // v0.3.9: an empty block record (no car, no props) whose creates were all refused — or that
+        // was issued but every part failed — is erased once its grace window passes. The grace keeps
+        // a record whose async parts are still in flight from being erased before they land (a late
+        // part re-creates the record through blockEnsure anyway). A fully synchronous empty build is
+        // erased at once by spawnBlockBatch itself, so this only ever catches async leftovers.
+        if (!b.car.valid() && b.nProps == 0 && g_tNow - b.bornAt > kBlockGrace) {
+            g_blocks.erase(g_blocks.begin() + (long)i);
+            continue;
+        }
         bool remove = false;
         bool remember = false;
         if (b.car.valid() && (b.car == myVehicle() || b.car == PLAYER::GET_PLAYERS_LAST_VEHICLE())) {
@@ -2391,10 +3164,15 @@ int aliveZoms() {
 
 void spawnZomBatch(int budget) {
     if (!g_masterOn || !g_zombiesOn) return;  // paused or toggled off while this job was queued: spawn nothing
+    warmModels();  // v0.3.9: the model preload (one-time; this fiber may WAIT)
     int alive = aliveZoms();   // bodies of the killed don't count against the caps
     int misses = 0;            // consecutive spots that could not be ground-snapped
     for (int i = 0; i < budget && alive < kZomHardCap;) {
         if (!g_masterOn) return;  // v3.1: paused mid-batch
+        // v0.3.9: the create system is busy — stop this batch (the collector reaps soon and the next
+        // job tops up). Checked HERE, at the outer loop, so it cannot spin: the inner crowd loop
+        // breaks out of the outer one via this gate, never leaving `i` un-advanced in a tight loop.
+        if (createPipeOk() && (int)g_pending.size() >= kCreateMax) break;
         const Ped p = me();
         if (!exists(p)) return;
         const Vector3 c = coords(p);
@@ -2443,6 +3221,19 @@ void spawnZomBatch(int budget) {
                 }
             }
             const float heading = atan2f(-(c.x - pos.x), c.y - pos.y);  // face the player (leonida)
+            // v0.3.9: async issue — the create task streams the ped and the collector's adoptZom runs
+            // keepZom + the wander task when it lands. `alive` counts in-flight creates too, so the
+            // hard cap is never exceeded by what has been asked for but not yet built.
+            if (createPipeOk()) {
+                Pending q;
+                q.kind = CK_ZOM_FRESH;
+                q.model = reinterpret_cast<Model*>(m);  // a ZModel* rides in the Model* field (see failsOf)
+                q.pos = pos;
+                q.heading = heading;
+                q.noise = c;  // the player's spot at issue time (a state-0 wanderer, as any fresh zombie)
+                if (vissue(q)) { ++alive; continue; }
+                // the issue failed: the synchronous spawn below is this zombie's fallback
+            }
             Ped out{};
             if (!spawnPedT(m->key, pos, heading, &out)) {
                 if (!g_spawnStalled && ++m->fails == 3) queueMsg(KEROSENE_LOG_INFO, "spawnPed refused %s (blacklisted)", m->name);
@@ -2483,11 +3274,13 @@ double g_carJobAt = 0, g_trafJobAt = 0, g_blkJobAt = 0, g_zomJobAt = 0,
 
 void spawnWaveBatch(int budget) {
     if (!g_masterOn || !g_wavesOn) return;  // paused or toggled off while this job was queued: spawn nothing
+    warmModels();  // v0.3.9: the model preload (one-time; this fiber may WAIT)
     int spawned = 0;
     int alive = aliveZoms();  // bodies of the killed don't count against the caps
     int misses = 0;
     for (int i = 0; i < budget && alive < kZomHardCap;) {
         if (!g_masterOn) return;  // v3.1: paused mid-batch
+        if (createPipeOk() && (int)g_pending.size() >= kCreateMax) break;  // v0.3.9: create system busy
         const Ped p = me();
         if (!exists(p)) return;
         const Vector3 c = coords(p);
@@ -2533,6 +3326,18 @@ void spawnWaveBatch(int budget) {
                 }
             }
             const float heading = atan2f(-(g_waveNoise.x - pos.x), g_waveNoise.y - pos.y);  // face the noise (leonida)
+            // v0.3.9: async issue — the collector's adoptZom(state 1) runs keepZom + the chase task
+            // when it lands. `alive` counts in-flight creates too, so the hard cap is never exceeded.
+            if (createPipeOk()) {
+                Pending q;
+                q.kind = CK_ZOM_WAVE;
+                q.model = reinterpret_cast<Model*>(m);  // a ZModel* rides in the Model* field (see failsOf)
+                q.pos = pos;
+                q.heading = heading;
+                q.noise = g_waveNoise;  // the collector's adoptZom sets noisePos from this
+                if (vissue(q)) { ++spawned; ++alive; continue; }
+                // the issue failed: the synchronous spawn below is this zombie's fallback
+            }
             Ped out{};
             if (!spawnPedT(m->key, pos, heading, &out)) {
                 if (!g_spawnStalled && ++m->fails == 3) queueMsg(KEROSENE_LOG_INFO, "waves: spawnPed refused %s (blacklisted)", m->name);
@@ -3013,11 +3818,31 @@ void recallBatch(int budget) {
         const Vector3 at = r.pos;
         const bool wasDead = r.dead;
         const float heading = atan2f(-(c.x - at.x), c.y - at.y);  // face the player, as at any spawn
-        Ped out{};
         if (m->fails >= 3) {  // v3.7: the model is blacklisted — stop attempting, the memory goes with it
             dropRec(i);
             continue;  // consumed with the blacklist: do NOT advance i
         }
+        // v0.3.9: async issue. The record is consumed at ISSUE time (exactly like the old synchronous
+        // code consumed it on success) and a COPY rides in the Pending — the collector re-inserts it
+        // if the game refuses, so a memory is never lost to a transient refusal.
+        if (createPipeOk() && (int)g_pending.size() < kCreateMax) {
+            Pending q;
+            q.kind = CK_ZOM_RECALL;
+            q.model = reinterpret_cast<Model*>(m);  // a ZModel* rides in the Model* field (see failsOf)
+            q.pos = at;
+            q.heading = heading;
+            q.wasDead = wasDead;
+            q.zrec = r;  // the collector re-inserts this exact record on a refusal
+            if (vissue(q)) {
+                dropRec(i);  // consumed — do NOT advance i, the next record shifted into it
+                if (!wasDead) ++alive;  // the cap check above must see what has been asked for
+                --budget;
+                ++g_recallMade;  // v3.8: the pacing reads this — a job that recalled nothing waits longer
+                continue;
+            }
+            // the issue failed (no token / pin refused): the synchronous spawn below is the fallback
+        }
+        Ped out{};
         if (!spawnPedT(m->key, at, heading, &out)) {
             if (!g_spawnStalled && ++m->fails == 3)
                 queueMsg(KEROSENE_LOG_INFO, "recall: %s refused 3x — memory forgotten", m->name);
@@ -3110,6 +3935,75 @@ void vehRecallBatch(int budget) {
         // v2.9: a recalled roadblock must also keep its distance from every other block — the
         // spotFree prop checks only guard a 2.5 m clip, not the 14 m row spacing.
         if (r.kind == 2 && !blockFree(r.pos, (int)i)) { ++i; continue; }
+        // v0.3.9: async issue. A parked/traffic record is ONE create; a roadblock is several (the car
+        // plus its prop row), all sharing one block tag and landing in a block record pushed here at
+        // issue time (so the spot is reserved and the parts have a record to land in). The record is
+        // consumed at issue — a multi-part record is never re-inserted per refused part (that would
+        // duplicate the parts that did land); a fully refused build leaves an empty record that
+        // blockPass grace-erases, a partial one stays partially built.
+        if (createPipeOk() && (int)g_pending.size() < kCreateMax) {
+            if (r.kind == 2) {
+                Block nb{};
+                nb.car = Entity{};
+                nb.nProps = 0;
+                nb.tag = ++g_tagSeq;
+                nb.bornAt = g_tNow;
+                nb.m = r.m;
+                g_blocks.push_back(nb);
+                const int btag = g_blocks.back().tag;
+                bool issuedAny = false;
+                if (r.m) {
+                    const Vector3 at{r.pos.x, r.pos.y, surfaceZ(r.pos.x, r.pos.y, r.pos.z)};
+                    Pending q;
+                    q.kind = CK_BLK_RECALL_CAR;
+                    q.model = r.m;
+                    q.pos = at;
+                    q.heading = r.heading;
+                    q.blockTag = btag;
+                    q.fixed = r.fixed;
+                    q.burstTyre = r.burstTyre;
+                    q.openDoor = r.openDoor;
+                    q.vrec = r;
+                    if (vissue(q)) { issuedAny = true; spotPush(at, false, btag); }
+                }
+                for (int k = 0; k < r.nProps && (int)g_pending.size() < kCreateMax; ++k) {
+                    Pending q;
+                    q.kind = CK_BLK_RECALL_PROP;
+                    q.model = r.propModel[k];
+                    q.pos = r.propPos[k];
+                    q.blockTag = btag;
+                    q.vrec = r;
+                    if (vissue(q)) { issuedAny = true; spotPush(r.propPos[k], true, btag); }
+                }
+                if (issuedAny) {
+                    dropVrec(i);  // consumed — do NOT advance i
+                    --budget;
+                    ++g_vehRecallMade;  // v3.8: the pacing reads this
+                    continue;
+                }
+                g_blocks.pop_back();  // nothing issued (create system full): undo the empty record
+            } else {
+                const Vector3 at{r.pos.x, r.pos.y, surfaceZ(r.pos.x, r.pos.y, r.pos.z)};
+                Pending q;
+                q.kind = CK_VEH_RECALL;
+                q.model = r.m;
+                q.pos = at;
+                q.heading = r.heading;
+                q.recKind = r.kind;
+                q.fixed = r.fixed;
+                q.burstTyre = r.burstTyre;
+                q.openDoor = r.openDoor;
+                q.vrec = r;  // the collector re-inserts this exact record on a refusal
+                if (vissue(q)) {
+                    spotPush(at);
+                    dropVrec(i);  // consumed — do NOT advance i
+                    --budget;
+                    ++g_vehRecallMade;  // v3.8: the pacing reads this
+                    continue;
+                }
+                // the issue failed: the synchronous recall below is the fallback
+            }
+        }
         const bool ok = r.kind == 2 ? recallBlock(r) : recallCar(r);
         if (ok) {
             dropVrec(i);  // consumed — do NOT advance i
@@ -3215,9 +4109,12 @@ void managerPass() {
     // steady no-pop-in bands (150..200 m cars/traffic, 230..270 m zombies) are back, so driving never
     // catches a car appearing in front of the camera.
     if (g_prefill) {
-        const bool carsDone = !g_carsOn || (int)g_cars.size() >= g_carCount;
-        const bool trafDone = !g_trafficOn || (int)g_traf.size() >= g_trafficCount;
-        const bool zomDone = !g_zombiesOn || aliveNow >= g_zombieCount;
+        // v0.3.9: the in-flight creates count toward "done" exactly like landed entities — the
+        // pipeline must not end the prefill (and flip back to the far, no-pop-in bands) while the
+        // block is still full of creates the game is building.
+        const bool carsDone = !g_carsOn || (int)g_cars.size() + pendingCars() >= g_carCount;
+        const bool trafDone = !g_trafficOn || (int)g_traf.size() + pendingTraf() >= g_trafficCount;
+        const bool zomDone = !g_zombiesOn || aliveNow + pendingZoms() >= g_zombieCount;
         if (g_tNow >= g_prefillUntil || (carsDone && trafDone && zomDone)) {
             prefillStop();
             queueMsg(KEROSENE_LOG_INFO, "prefill done — back to the out-of-sight spawn bands");
@@ -3366,12 +4263,14 @@ void managerPass() {
     // pace also stops one kind's job from being reposted the very frame the previous one finished.
     static double nextCarJob = 0, nextTrafJob = 0, nextBlkJob = 0;
     const double pace = spawnPace(0.25);
-    if (g_carsOn && (int)g_cars.size() < g_carCount - resCars && !g_carJobPending && g_tNow >= nextCarJob) {
-        g_carBudget = spawnBudget(std::min(10, g_carCount - resCars - (int)g_cars.size()));  // v3.6: 6 -> 10
+    // v0.3.9: the in-flight creates count toward the cap exactly like landed cars, so the manager does
+    // not post a fresh car job while the pipeline is already building the cars that will fill it.
+    if (g_carsOn && (int)g_cars.size() + pendingCars() < g_carCount - resCars && !g_carJobPending && g_tNow >= nextCarJob) {
+        g_carBudget = spawnBudget(std::min(10, g_carCount - resCars - (int)g_cars.size() - pendingCars()));  // v3.6: 6 -> 10
         if (postJob("Dead City: cars", carJobFn)) { g_carJobPending = true; g_carJobAt = g_tNow; nextCarJob = g_tNow + pace; }
     }
-    if (g_trafficOn && (int)g_traf.size() < g_trafficCount - resTraf && !g_trafficJobPending && g_tNow >= nextTrafJob) {
-        g_trafficBudget = spawnBudget(std::min(8, g_trafficCount - resTraf - (int)g_traf.size()));  // v3.6: 4 -> 8
+    if (g_trafficOn && (int)g_traf.size() + pendingTraf() < g_trafficCount - resTraf && !g_trafficJobPending && g_tNow >= nextTrafJob) {
+        g_trafficBudget = spawnBudget(std::min(8, g_trafficCount - resTraf - (int)g_traf.size() - pendingTraf()));  // v3.6: 4 -> 8
         if (postJob("Dead City: traffic", trafficJobFn)) { g_trafficJobPending = true; g_trafJobAt = g_tNow; nextTrafJob = g_tNow + pace; }
     }
     if (g_blocksOn && (int)g_blocks.size() < g_blockCount - resBlk && !g_blockJobPending && g_tNow >= nextBlkJob) {
@@ -3425,8 +4324,11 @@ void managerPass() {
     // claims it (recallBatch fills to the full cap, exactly like vehRecallBatch does for vehicles).
     const int resZom = (g_zomMemory && exists(p))
         ? std::min(g_zombieCount, zomPendingCount(coords(p))) : 0;
-    if (g_zombiesOn && g_tNow >= nextZomJob && aliveNow < g_zombieCount - resZom && !g_zomJobPending) {
-        g_zomBudget = spawnBudget(std::min(12, g_zombieCount - resZom - aliveNow));  // v3.6: 7 -> 12
+    // v0.3.9: in-flight zombie creates (fresh, wave and recall alike) count toward the cap exactly
+    // like the living ones, so the manager does not post a fresh zombie job while the pipeline is
+    // already building the dead that will fill it.
+    if (g_zombiesOn && g_tNow >= nextZomJob && aliveNow + pendingZoms() < g_zombieCount - resZom && !g_zomJobPending) {
+        g_zomBudget = spawnBudget(std::min(12, g_zombieCount - resZom - aliveNow - pendingZoms()));  // v3.6: 7 -> 12
         if (postJob("Dead City: zombies", zomJobFn)) {
             g_zomJobPending = true;
             g_zomJobAt = g_tNow;
@@ -3919,6 +4821,12 @@ void deadCityTick(double dt) {
     g_tNow += dt;
     drainMsgs();
     clearWantPass();  // v3.8: apply any clear the menu asked for, once no spawn job is in flight
+    // v0.3.9: the async create pipeline's collector runs on the UI fiber and MUST NOT WAIT — it adopts
+    // or deletes finished creates inline (the one WAIT-heavy step, the police preset, is deferred to a
+    // worker job via presetLater). It runs BEFORE the master-off return so creates that land after a
+    // disable are still reaped and deleted, and the blacklist self-heal (decayBlacklist) keeps running.
+    collectCreates();
+    decayBlacklist();
     if (!g_masterOn) { restorePass(); return; }  // paused: keep re-asserting the world release for a few seconds, then do nothing
     policeHold();             // no police response while Dead City is on
     if (g_emptyStreets) {
@@ -3973,6 +4881,11 @@ KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* a
     g_carJobPending = g_trafficJobPending = g_blockJobPending = g_zomJobPending = g_waveJobPending = false;
     g_recallJobPending = false;
     g_vehJobPending = false;
+    // v0.3.9: a fresh start owns no in-flight creates and no queued presets (the collector and the
+    // preset job start empty; a re-init must not inherit half-built entities from a previous run).
+    g_pending.clear();
+    g_presetQ.clear();
+    g_presetJobPending = false;
     g_savedHour = -1;
     g_nextWave = 0;
     g_nextPolice = 0;
@@ -4748,6 +5661,9 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         loadConfig();     // ... then whatever the owner saved
         g_carJobPending = g_trafficJobPending = g_blockJobPending = g_zomJobPending = g_waveJobPending = false;
         g_recallJobPending = g_vehJobPending = false;
+        g_pending.clear();  // v0.3.9: a fresh start owns no in-flight creates / queued presets
+        g_presetQ.clear();
+        g_presetJobPending = false;
         g_savedHour = -1;
         g_nextWave = g_nextPolice = g_nextFire = 0;
         g_savedMaxWanted = -1;

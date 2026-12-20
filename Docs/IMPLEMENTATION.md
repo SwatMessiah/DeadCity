@@ -3,10 +3,10 @@
 > **Internal doc:** the full feature table, the design rationale and the per-version history of the
 > mod. The user-facing front page is [`../README.md`](../README.md).
 >
-> **Versioning (2026-12-20):** the mod is pre-1.0, so the old `3.8` is now **`0.3.8`** (next release
-> `0.3.9`). The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.8 = 0.3.8**,
-> v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`. The single source of
-> the number is the constant `kDeadCityVersion`.
+> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.9`** (next `0.3.10`).
+> The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.8 = 0.3.8**,
+> v3.9 = 0.3.9, v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`.
+> The single source of the number is the constant `kDeadCityVersion`.
 
 A [Kerosene](https://github.com/ACDevkit/Kerosene) addon for **GTA VI** (Xbox build 1.0.2.1, offline
 story mode): empty the streets, park driverless cars — some of them police — leave abandoned
@@ -617,6 +617,61 @@ Implementation notes, for anyone reading the source:
   - Also in this pass: the psychometer corrections log at most once per character per minute (the log
     spam was one line per second); the standalone logs its version at load (`kDeadCityVersion` is now
     the single source for both builds — the addon info, the boot line and the F5 title read it).
+- **The async spawn pipeline (v3.9 = 0.3.9)**: the owner's v0.3.8 session (Vodka 0.8.1, ViceHook 0.20.0)
+  still showed *"when i enable it should fill the surrounding fully with lot of cars not only 3 or so"*,
+  *"when i drive away 2 km nothing is there on the street"*, *"spawns like every few seconds 1 car /
+  zombie"*, *"i still see npc walking around that despawn when i get close"*. Root cause: 0.3.8 (and
+  earlier) spawned **one entity at a time** through ViceHook's `spawnPed`/`spawnVehicle`/`spawnObject`,
+  which **block the calling fiber** in a 300-frame `scriptWait` loop — at the far bands (150–270 m) with
+  no preload that burns the full timeout (~5–15 s per car), a timed-out task **completes later** as an
+  untracked ghost car, and constantly-running jobs keep `jobBusy()` true (~89% of the time) so the 2 s
+  sweep never runs and the NPCs leak. **Fix: Dead City's own async pipeline in `deadcity.cpp`, used by
+  BOTH builds.**
+  - **Issue path.** The batch fires the game's own create native directly (the sequence ViceHook's
+    `spawn.cpp` uses, verified matching on build 1794606036): `engineCall(kCreateObject 0xB5D931480F975EE7 /
+    kCreateVehicle 0xE964952958DEF7B3 / kCreatePed 0x84FAC91ED5FE7B56, …)` → pin the task
+    (`createPin` via the `kPinRva 0x381A110` strong-resolve) → queue — **no wait**. The model is preloaded
+    first (`warmModels`, `REQUEST_MODEL 0x9DB903CF05D701C5` + `HAS_MODEL_LOADED 0x622A2E49ED7C4747`) so the
+    create does not stream inline. `spotPush` reserves the spot at **issue** time. An in-flight cap
+    (`kCreateMax` 24) is the throughput limiter; the game builds many entities **in parallel**, so the
+    enable prefill fills your block in seconds, not minutes.
+  - **Collector (tick side, NEVER waits).** `collectCreates()` runs at the top of `deadCityTick` (before
+    the `!g_masterOn` return, so it drains while paused too) and reaps every create it issued: read the
+    task status byte (`(qword[2]>>16)&0xFF`; 3 = running, 5 = done), on done **unpin** (`kUnpinRva
+    0x205D410`) then **adopt** (mission entity, `keepCar`/`keepZom`, dress, count) or **delete** on error;
+    tasks over `kLateSec` 20 s move to a late list (`kLateMax` 600, `kLateBackoff` 8) so a wedged task is
+    not polled forever. Because jobs no longer wait, `jobBusy()` is rare → the sweep runs → NPCs vanish.
+  - **The one WAIT-heavy adoption helper is deferred.** `applyPolicePreset` waits, so the collector cannot
+    call it on the UI fiber: `presetLater`/`presetJobFn`/`g_presetQ` queue it onto the worker fiber
+    (`postJob` takes a bare `void(*fn)(void*)`, no captures). The deferred preset carries the dress state
+    and re-applies `restoreDress` + the open door **after** the model swap. `warmModels` also waits — it
+    only ever runs inside a spawn job (worker fiber), never the tick.
+  - **Refusal tolerance.** A refusal counts against a model only if something else landed within
+    `kRefuseWindow` 5 s (`g_lastGoodSpawn`); a success resets `fails=0`. `decayBlacklist()` every
+    `kDecaySec` 10 s drops a blacklisted model 3→2 so it gets another chance (a flood no longer kills all
+    three zombie models for the session). On refusal the collector re-inserts the held memory record
+    **only** for `CK_ZOM_RECALL` (zrec) and `CK_VEH_RECALL` (vrec); a roadblock's record is **not**
+    re-inserted (it is multi-part — re-inserting per refused part would duplicate the landed parts).
+  - **Recall records** are dropped at **issue** time (the Pending holds a copy); they are re-inserted on
+    refusal (zombie/vehicle only). **Clears do NOT cancel in-flight pendings** (they land and adopt);
+    master-off deletes them on landing, shutdown leaves them (pinned, a small leak like ViceHook), init
+    clears them.
+  - **Sync fallback preserved.** If the pipeline is unusable (build ≠ 1794606036, or a create-native/token
+    failure via `createPipeOk`/`g_createBroken`), the batches fall back to the old sync `spawn*T` wrappers
+    + inline adoption, exactly as 0.3.8 did.
+  - **Type-punning note (a compile trap, fixed).** `Pending::model` is a `Model*` but holds a `ZModel*`
+    for the three zombie kinds. `name`/`key` sit at identical offsets in both structs; `fails` is at a
+    **different** offset (handled by the kind-aware `failsOf`); `preset` is only read for vehicle kinds.
+    All pun boundaries use `reinterpret_cast` (**not** `static_cast` — the types are unrelated).
+    `Vehicle` is `typedef Entity Vehicle` (types.h:28), so the `deleteEntity` issues were purely
+    const-qualifier (work on a local copy when `p` is `const Pending&`).
+  - **Wiring.** `managerPass` counts `pendingCars`/`pendingTraf`/`pendingZoms` in the car/traffic/block/
+    zombie job gates and the prefill-done check; `kPrefillSec` 20 → 120 (the async fill is fast but the
+    cap must be reachable); `deadCityTick` calls `collectCreates()` + `decayBlacklist()` before the
+    `!g_masterOn` return; both init paths (`kerosene_addon_init` + the standalone `DllMain`) clear
+    `g_pending`/`g_presetQ`/`g_presetJobPending`. In-flight roadblocks need **no separate count** — a
+    block is pushed to `g_blocks` at issue time, so `g_blocks.size()` already counts it; `vissue` does not
+    wait, so the `g_blocks.pop_back()` that undoes an un-issued empty roadblock-recall record is safe.
 
 ---
 
