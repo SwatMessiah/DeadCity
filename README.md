@@ -2,8 +2,7 @@
 
 **A post-apocalyptic city mod for GTA VI** — empty streets, driverless cars left with their doors
 hanging open, abandoned traffic frozen mid-rush, driverless police roadblocks, and a wandering zombie
-horde that hears your running, your engine and your gunshots. The cars and the dead belong to
-*places*: drive away and come back, and the same city is still there.
+horde that hears your running, your engine and your gunshots.
 
 ![Dead City screenshot: a survivor faces a zombie horde on a foggy street](Docs/screenshot.jpg)
 
