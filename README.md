@@ -4,7 +4,7 @@
 hanging open, abandoned traffic frozen mid-rush, driverless police roadblocks, and a wandering zombie
 horde that hears your running, your engine and your gunshots.
 
-![Dead City screenshot: a survivor faces a zombie horde on a foggy street](Docs/screenshot.jpg)
+![Dead City screenshot: a survivor faces a zombie horde on a foggy street](Docs/DeadCity_Screenshot.png)
 
 > ### ⚠️ EXPERIMENTAL — CONTAINS BUGS
 > An early mod on a young modding scene. It works — but **expect bugs**: crashes, missing models,
