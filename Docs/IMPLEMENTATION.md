@@ -3,7 +3,7 @@
 > **Internal doc:** the full feature table, the design rationale and the per-version history of the
 > mod. The user-facing front page is [`../README.md`](../README.md).
 >
-> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.19`** (next `0.3.20`).
+> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.20`** (next `0.3.21`).
 > The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.9 = 0.3.9**,
 > v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`.
 > The single source of the number is the constant `kDeadCityVersion`.
@@ -212,6 +212,14 @@ is the portable build — the one to put on git.
 switch, number or list · **Enter** runs an action (or types into *Lock Score*) · `Esc`/`Back` closes.
 The game is **not** paused while the menu is open, exactly like the Kerosene page. Settings write to
 `DeadCity.ini` beside the `.asi` a moment after you change them and when you close the menu.
+
+**Rebindable menu key (v0.3.20):** `DeadCity.ini` gains a `menukey=` entry — `F1`–`F12` by name,
+`INSERT`/`DELETE`/`HOME`/`END`/`PAGEUP`/`PAGEDOWN`/`BACKSPACE`/`SPACE`/`TAB`/`ENTER` (short forms
+`INS`/`DEL`/`PGUP`/`PGDN`/`BKSP`), or a raw virtual-key code in decimal or `0x` hex (8–254).
+`parseMenuKey` (standalone section) parses it case-insensitively with whitespace trimming; an unknown
+value logs once and falls back to `F5`. The bound key is displayed in the boot line and both menu
+hints (`g_menuKeyName`), and `saveConfig` writes it back canonically (`iniSetStr`), so an edited
+entry normalises itself. The Kerosene build is untouched — its menu key is Kerosene's own (`F4`).
 
 **⚠ One at a time.** `DeadCity.asi` (the Kerosene addon) and `DeadCityStandalone.asi` are the same
 mod. Both may sit in the mods folder — each starts **paused** (the addon stays off until its page is
@@ -1093,6 +1101,27 @@ Implementation notes, for anyone reading the source:
     (3 names on the addon, none on the standalone), both binaries carry `0.3.19`; only `DeadCity.asi`
     shipped to the game folders (`G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\`), the
     standalone stays a release artifact in `output\`. All copies MD5-verified identical.
+
+- **The standalone menu key is rebindable (v0.3.20)** — owner, 2026-12-22: *"can you add a .ini near
+  the .asi file (standalone version) to rebind F5 to like F3"*. `DeadCity.ini` — already the
+  standalone's settings file beside the `.asi` — gains a `menukey=` entry:
+  - **Parsing.** New `parseMenuKey` (standalone section, above `dcStandaloneBootLine`) accepts
+    `F1`–`F12` by name, the common keys `INSERT`/`DELETE`/`HOME`/`END`/`PAGEUP`/`PAGEDOWN`/
+    `BACKSPACE`/`SPACE`/`TAB`/`ENTER` (short forms `INS`/`DEL`/`PGUP`/`PGDN`/`BKSP`), or a raw
+    virtual-key code in decimal or `0x` hex (8–254) via `wcstoul` base 0. Case-insensitive,
+    whitespace-trimmed. An unknown value logs once and falls back to `F5` — never a broken mod.
+  - **Wiring.** `g_menuKey` / `g_menuKeyName` (standalone-only globals); `loadConfig` reads
+    `menukey=` (default `F5`); `handleKeys` compares against `g_menuKey` instead of `VK_F5`;
+    `dcStandaloneBootLine`, the menu's close hint and the nav hint all display `g_menuKeyName`;
+    `saveConfig` writes the entry back canonically through a new `iniSetStr` helper, so an edited
+    value normalises itself on the first settings save.
+  - **Scope.** Standalone only — the Kerosene build's menu key is Kerosene's own (`F4`); no Kerosene
+    page row (the ini is the standalone's user surface, and a menu row would need a key-capture UI).
+  - Version **0.3.20** (`kDeadCityVersion`); both builds rebuilt clean, `dumpbin /exports` clean
+    (3 names on the addon, none on the standalone), both binaries carry `0.3.20`; `DeadCity.asi`
+    shipped to all three game folders (`G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\`,
+    `G:\Vodka-v0.9.0-rc4\mods\`), the standalone stays a release artifact in `output\`. All copies
+    MD5-verified identical.
 
 ---
 

@@ -12,7 +12,7 @@ horde that hears your running, your engine and your gunshots.
 >
 
 > ### 💾 SAVES — READ THIS FIRST
-> **DO NOT SAVE while the mod is enabled** — the empty streets gets baked into that save permanently.
+> **DO NOT SAVE while the mod is enabled**
 >
 > **Recommended after disabling, to continue playing normally:**
 > **disable the mod → restart GTA VI → LOAD the save you made BEFORE enabling this mod**
@@ -34,6 +34,10 @@ only one or the city runs twice (double spawns, two menus).
 - **Standalone — `DeadCityStandalone.asi`** (needs ViceHook only): copy next to `ViceHook.dll`,
   start the game, then **`F5` → Enable Dead City**. Menu keys: `Up`/`Down` move, `Left`/`Right`
   change, `Enter` acts, `Esc` closes. The game is *not* paused while the menu is open.
+  **Rebind the menu key:** add `menukey=F3` (any name you like) under `[deadcity]` in the
+  `DeadCity.ini` beside the `.asi` — `F1`–`F12`, `INSERT`/`DELETE`/`HOME`/`END`/`PAGEUP`/
+  `PAGEDOWN`/`BACKSPACE`/`SPACE`/`TAB`/`ENTER`, or a raw key code (decimal or `0x` hex);
+  unknown values fall back to `F5`.
 
 **Enable Dead City always starts OFF at every game launch**
 

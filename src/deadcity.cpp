@@ -168,6 +168,14 @@
 // abandoned traffic extends (150-180 / 150-200 / 150-260 m) — the inner edge never moves, so
 // nothing pops in at your feet whatever the range.
 //
+// v0.3.20: the standalone menu key is rebindable (owner, 2026-12-22: "can you add a .ini near the
+// .asi file (standalone version) to rebind F5 to like F3"). DeadCity.ini — already the standalone's
+// settings file, written beside the .asi — gains a menukey= entry: F1-F12 by name, a few common keys
+// (INSERT/DELETE/HOME/END/PAGEUP/PAGEDOWN/BACKSPACE/SPACE/TAB/ENTER), or a raw virtual-key code in
+// decimal or 0x hex; anything unknown logs once and falls back to F5. The boot line and both menu
+// hints show the bound key, and saveConfig writes the canonical name back so an edited entry
+// normalises itself. The Kerosene build is untouched (its menu key is Kerosene's own).
+//
 // v3.5: the cap counts the LIVING, and the living are always topped up (owner, 2026-12-19: "make
 // sure it always spawns up to 100 regardless how many are remembered -> and when driving back -> the
 // current ones get out of range (remembered) and the old ones if you drive there should
@@ -228,7 +236,8 @@
 // v3.6: the owner's tuning + quality-of-life pass (2026-12-19). (1) New defaults: Abandoned Traffic
 // Count 150, Car Radius 200 m, Zombie Count 150 (Parked Car Count stays 100). (2) The master switch
 // is NO LONGER SAVED — Dead City always starts DISABLED at every game launch and the owner enables it
-// manually (Kerosene: Addons > Dead City; standalone: F5); an "enabled" key in an old DeadCity.ini or
+// manually (Kerosene: Addons > Dead City; standalone: its menu key, F5 by default); an "enabled" key
+// in an old DeadCity.ini or
 // values.ini is ignored. (3) "Car Count"/"Traffic Count" are renamed "Parked Car Count"/"Abandoned
 // Traffic Count" — Car Count is the parked, lootable cars only, NOT the total. (4) Spawn refills are
 // faster: bigger batches (cars 6->10, traffic 4->8, roadblocks 2->3, zombies/recalls 7->12) and the
@@ -347,7 +356,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.19";
+const char kDeadCityVersion[] = "0.3.20";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -5895,19 +5904,61 @@ KEROSENE_EXPORT void KEROSENE_CALL kerosene_addon_shutdown(void) {
 // ---------------------------------------------------------------- standalone build (no Kerosene)
 //
 // The same dead city, driven without Kerosene: DllMain registers two script fibers — the main one
-// runs deadCityTick every frame and draws the F5 menu, the worker one runs the spawn jobs that
+// runs deadCityTick every frame and draws the menu, the worker one runs the spawn jobs that
 // postJob queues (they wait on the game's spawn system, so they cannot run on the tick) — plus the
-// keyboard handler. Settings persist to DeadCity.ini beside this DLL. The F5 menu mirrors the
+// keyboard handler. Settings persist to DeadCity.ini beside this DLL. The menu mirrors the
 // Kerosene page item for item (the same toggles, counts, radii, rates and states, the same Clear
 // and Reset actions, wired to the very same callbacks); the game is NOT paused while the menu is
 // open, exactly like the addon page. Built by build_standalone.bat (/DDC_STANDALONE) ->
-// DeadCityStandalone.asi. Drop it in the mods folder next to ViceHook.dll; press F5 in game.
+// DeadCityStandalone.asi. Drop it in the mods folder next to ViceHook.dll; press the menu key in
+// game (F5 by default; rebind it with menukey= in DeadCity.ini, v0.3.20).
 
 // The version identification for the two places the standalone build names itself: ViceHook.log at
-// load and the F5 menu title. Both read kDeadCityVersion, so there is exactly one number to bump.
+// load and the menu title. Both read kDeadCityVersion, so there is exactly one number to bump.
+// v0.3.20: the menu key is rebindable from DeadCity.ini (owner: "add a .ini near the .asi file ...
+// to rebind F5 to like F3"). menukey= accepts F1-F12 by name, a few common keys, or a raw
+// virtual-key code (decimal or 0x hex); anything unknown logs once and falls back to F5. The name is
+// kept for display (boot line, menu hints) and written back canonically by saveConfig.
+DWORD g_menuKey = VK_F5;
+char g_menuKeyName[16] = "F5";
+
+bool parseMenuKey(const wchar_t* in, DWORD& outVk, char* outName, size_t cap) {
+    struct KN { const wchar_t* name; DWORD vk; };
+    static const KN kNames[] = {
+        { L"F1", VK_F1 }, { L"F2", VK_F2 }, { L"F3", VK_F3 }, { L"F4", VK_F4 },
+        { L"F5", VK_F5 }, { L"F6", VK_F6 }, { L"F7", VK_F7 }, { L"F8", VK_F8 },
+        { L"F9", VK_F9 }, { L"F10", VK_F10 }, { L"F11", VK_F11 }, { L"F12", VK_F12 },
+        { L"INSERT", VK_INSERT }, { L"INS", VK_INSERT }, { L"DELETE", VK_DELETE }, { L"DEL", VK_DELETE },
+        { L"HOME", VK_HOME }, { L"END", VK_END },
+        { L"PAGEUP", VK_PRIOR }, { L"PGUP", VK_PRIOR }, { L"PAGEDOWN", VK_NEXT }, { L"PGDN", VK_NEXT },
+        { L"BACKSPACE", VK_BACK }, { L"BKSP", VK_BACK },
+        { L"SPACE", VK_SPACE }, { L"TAB", VK_TAB }, { L"ENTER", VK_RETURN },
+    };
+    // Trim surrounding whitespace, then match the table (case-insensitive) or a raw key code.
+    const wchar_t* s = in;
+    while (*s == L' ' || *s == L'\t') ++s;
+    size_t len = wcslen(s);
+    while (len > 0 && (s[len - 1] == L' ' || s[len - 1] == L'\t')) --len;
+    wchar_t tmp[40];
+    if (len >= sizeof(tmp) / sizeof(tmp[0])) len = (sizeof(tmp) / sizeof(tmp[0])) - 1;
+    wmemcpy(tmp, s, len);
+    tmp[len] = 0;
+    s = tmp;
+    for (const KN& k : kNames)
+        if (_wcsicmp(s, k.name) == 0) { outVk = k.vk; snprintf(outName, cap, "%ls", k.name); return true; }
+    wchar_t* end = nullptr;
+    const unsigned long v = wcstoul(s, &end, 0);  // base 0: decimal or 0x hex
+    if (end && end != s && v >= 8 && v <= 254) {
+        outVk = (DWORD)v;
+        snprintf(outName, cap, "0x%02lX", v);
+        return true;
+    }
+    return false;
+}
+
 const char* dcStandaloneBootLine() {
     static char buf[192];
-    snprintf(buf, sizeof buf, "Dead City (standalone) %s loaded \u2014 F5 opens the menu", kDeadCityVersion);
+    snprintf(buf, sizeof buf, "Dead City (standalone) %s loaded \u2014 %s opens the menu", kDeadCityVersion, g_menuKeyName);
     return buf;
 }
 const char* dcMenuTitle() {
@@ -5940,6 +5991,9 @@ void iniSet(const wchar_t* key, int v) {
     wchar_t buf[32];
     swprintf(buf, 32, L"%d", v);
     WritePrivateProfileStringW(L"deadcity", key, buf, g_saIni.c_str());
+}
+void iniSetStr(const wchar_t* key, const wchar_t* v) {
+    WritePrivateProfileStringW(L"deadcity", key, v, g_saIni.c_str());
 }
 
 void saveConfig() {
@@ -5988,11 +6042,14 @@ void saveConfig() {
     // Lock Score (text): empty clears it.
     WritePrivateProfileStringW(L"deadcity", L"psyscore",
                                g_psyHasManual ? utf8ToWideLocal(g_psyManual).c_str() : L"", g_saIni.c_str());
+    // v0.3.20: the menu key is written back in its canonical form, so an edited menukey= entry
+    // normalises itself (and survives every save untouched).
+    iniSetStr(L"menukey", utf8ToWideLocal(g_menuKeyName).c_str());
 }
 
 void loadConfig() {
     // v3.6 (owner, 2026-12-19): the master switch is NOT saved — Dead City always starts DISABLED and
-    // the owner enables it manually (F5). An "enabled" key in an old DeadCity.ini is deliberately ignored.
+    // the owner enables it manually (the menu key). An "enabled" key in an old DeadCity.ini is deliberately ignored.
     g_masterOn = false;
     g_emptyStreets = iniGet(L"empty", 1) != 0;
     g_sweepEvents = iniGet(L"sweepevents", 1) != 0;
@@ -6034,6 +6091,19 @@ void loadConfig() {
     g_zombieSpeed = iniGet(L"zomspeed", 1);
     g_waveSize = iniGet(L"wavesize", 8);
     g_waveCooldown = iniGet(L"wavecooldown", 20);
+    // v0.3.20: the menu key (menukey=F3 — the owner's ask). An unknown value warns once and stays on F5.
+    wchar_t mk[32] = {};
+    GetPrivateProfileStringW(L"deadcity", L"menukey", L"F5", mk, 32, g_saIni.c_str());
+    DWORD mkVk = VK_F5;
+    char mkName[16] = "F5";
+    if (parseMenuKey(mk, mkVk, mkName, sizeof mkName)) {
+        g_menuKey = mkVk;
+        snprintf(g_menuKeyName, sizeof g_menuKeyName, "%s", mkName);
+    } else {
+        g_menuKey = VK_F5;
+        snprintf(g_menuKeyName, sizeof g_menuKeyName, "F5");
+        logLine("Dead City (standalone): DeadCity.ini menukey is not a key I know (F1-F12, INSERT, DELETE, HOME, END, PAGEUP, PAGEDOWN, BACKSPACE, SPACE, TAB, ENTER, or a key code 8-254 in decimal or 0x hex) — using F5");
+    }
     wchar_t score[32] = {};
     GetPrivateProfileStringW(L"deadcity", L"psyscore", L"", score, 32, g_saIni.c_str());
     if (score[0]) {
@@ -6161,7 +6231,7 @@ void handleKeys() {
     while (!g_keys.empty()) {
         const DWORD k = g_keys.front();
         g_keys.pop_front();
-        if (k == VK_F5) {
+        if (k == g_menuKey) {  // v0.3.20: rebindable via DeadCity.ini menukey=
             g_menuOpen = !g_menuOpen;
             if (g_menuOpen) { buildRows(); g_sel = 0; g_typing = false; }
             else if (g_cfgDirty) { saveConfig(); g_cfgDirty = false; }
@@ -6257,7 +6327,9 @@ void drawMenu() {
     drawRect(L - 0.010f, T - 0.012f, W + 0.020f, panelH, 0x0B0B0ED8u);
     drawRect(L - 0.010f, T - 0.012f, W + 0.020f, size * 2.0f, 0x1C1C26E8u);
     saText(dcMenuTitle(), L, T, size * 1.05f, 0xE8E8F0FFu, 0);
-    saText("F5 / ESC close", L + W, T + size * 0.20f, size * 0.68f, 0x9A9AB4FFu, 2);
+    char closeHint[32];
+    snprintf(closeHint, sizeof closeHint, "%s / ESC close", g_menuKeyName);
+    saText(closeHint, L + W, T + size * 0.20f, size * 0.68f, 0x9A9AB4FFu, 2);
 
     float y = T + size * 2.4f;
     for (int i = top; i < n && i < top + perPage; ++i) {
@@ -6302,12 +6374,13 @@ void drawMenu() {
     y += size * 0.7f;
     const SRow& sr = g_rows[g_sel];
     if (sr.desc && sr.desc[0]) saWrap(sr.desc, L + 0.004f, y, size * 0.80f, 0xB8B8C8E0u, 54, 3);
-    saText("UP/DOWN move · LEFT/RIGHT change · ENTER act · F5 close", L, T + panelH - size * 1.5f, size * 0.70f, 0x8A8A9AE0u, 0);
+    char navHint[96]; snprintf(navHint, sizeof navHint, "UP/DOWN move· LEFT/RIGHT change · ENTER act · %s close", g_menuKeyName);
+    saText(navHint, L, T + panelH - size * 1.5f, size * 0.70f, 0x8A8A9AE0u, 0);
 }
 
 // ---- the two script fibers ---------------------------------------------------------------------
 void mainFiber() {
-    logLine("Dead City (standalone): main fiber started — press F5 for the menu");
+    char bootMsg[128]; snprintf(bootMsg, sizeof bootMsg, "Dead City (standalone): main fiber started — press %s for the menu", g_menuKeyName);
     uint64_t last = saNowMs();
     bool firstFrame = true;
     while (true) {
@@ -6318,7 +6391,7 @@ void mainFiber() {
         if (firstFrame) {
             firstFrame = false;
             // v3.6: the master is no longer saved, so it is always off here — Dead City starts
-            // disabled and the owner enables it with F5. This stays as a no-op safety net.
+            // disabled and the owner enables it with the menu key. This stays as a no-op safety net.
             if (g_masterOn) applyAll();
         }
         handleKeys();
