@@ -185,6 +185,22 @@
 // AND async) is now a physics object with gravity (SET_ENTITY_DYNAMIC + SET_ENTITY_HAS_GRAVITY), so
 // anything still airborne drops onto the tarmac the moment it simulates near the player.
 //
+// v0.3.22: the worker that stops faulting + the barriers that really land (owner, 2026-12-22: "its
+// still spawning sometimes in the AIR" + "after driving FAR away nothing spawns anymore???"). Two
+// fixes. (1) THE AV THAT KILLED THE CITY: Block::nProps had no default initializer, so recallBlock's
+// `Block b;` (default-init) left it INDETERMINATE and `b.props[garbage]` wrote off the stack — an
+// access violation. In the STANDALONE the worker fiber had no SEH guard, and ViceHook parks a
+// faulted script's fiber forever (core.cpp scriptEntry: dead = true, never restarted), so that one AV
+// stopped EVERY spawn for the rest of the session (the menu and the sweep kept running, which is why
+// the status moved but the world stayed empty). nProps now defaults to 0, recallBlock value-inits its
+// Block, and the standalone worker runs each job through runJobGuarded (a bare __try helper) — a
+// faulted job is caught and logged, the worker keeps going (Kerosene's own worker already guards
+// jobs the same way). (2) THE BARRIERS THAT STILL FLEW: the v0.3.21 gravity only helps once the game
+// simulates the prop, which it does not for a far dormant one — a prop whose ground probe failed at
+// issue time (the collision is not loaded 150-230 m out) spawns at the node's z and hovers. blockPass
+// now snaps any prop of a block whose car is near the player down onto the probed ground (down-only,
+// 0.45 m threshold), so a barrier that spawned in the air lands on the tarmac once you are close.
+//
 // v3.5: the cap counts the LIVING, and the living are always topped up (owner, 2026-12-19: "make
 // sure it always spawns up to 100 regardless how many are remembered -> and when driving back -> the
 // current ones get out of range (remembered) and the old ones if you drive there should
@@ -365,7 +381,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.21";
+const char kDeadCityVersion[] = "0.3.22";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -383,10 +399,12 @@ inline bool postJob(const char* name, void (*fn)(void*)) {
 #else
 inline void dcNotify(const char* m) { showNotification(m); }
 inline void dcLog(int, const char* text) { logLine(text); }
-std::deque<std::function<void()>> g_jobs;  // the standalone worker fiber runs these (it may wait)
+// v0.3.22: raw function pointers, not std::function — the worker runs each one through runJobGuarded
+// (a bare __try helper), which a std::function call inside __try would not allow (C2712).
+std::deque<void (*)(void*)> g_jobs;  // the standalone worker fiber runs these (it may wait)
 inline bool postJob(const char* name, void (*fn)(void*)) {
     (void)name;
-    g_jobs.push_back([fn]() { fn(nullptr); });
+    g_jobs.push_back(fn);
     return true;
 }
 #endif
@@ -990,7 +1008,9 @@ struct Block {
     int openDoor = -1;
     Entity props[6];
     Model* pmodel[6] = {};
-    int nProps;
+    int nProps = 0;  // v0.3.22: was a bare `int nProps;` — a default-initialized `Block b;` (recallBlock)
+                     // left it INDETERMINATE, and `b.props[garbage]` wrote off the stack (the AV that
+                     // killed the standalone worker fiber). Now every `Block b;` starts it at 0.
     int tag = 0;  // v3.8: stable identity for the spot cache (a block never blocks its own build)
     double bornAt = 0;  // 0.3.9: when the record was pushed (issue time) — an EMPTY block whose
                         // creates were refused or are still in flight is erased after a grace period
@@ -3491,6 +3511,30 @@ void spawnBlockBatch(int budget) {
     }
 }
 
+// v0.3.22 (owner: "its still spawning sometimes in the AIR"): a prop whose ground probe failed at
+// issue time — the collision is not loaded 150-230 m out — spawns at the road node's z, about a
+// metre above the tarmac, and a dormant prop never simulates down onto it (the v0.3.21 gravity only
+// helps once the game simulates the prop, which it does not do for a far dormant one). Once the
+// player is close enough for the probe to succeed, such a prop is snapped onto the road. Only props
+// of a block whose CAR is near the player are probed (a live car near the player means the collision
+// there is loaded, so the probe is trustworthy); down-only with a 0.45 m threshold, so a prop already
+// on the road, or left lying (its pivot on the ground), is never touched. The snap is a plain
+// coordinate write (the GravityGun hold's proven shape) + a velocity zero; the prop's gravity keeps
+// it there. Fail-safe throughout: a failed probe or a missing car/prop simply skips.
+void settleBlockProps(const Block& b, const Vector3& c) {
+    if (!b.car.valid() || !exists(b.car) || dist(coords(b.car), c) > 80.f) return;
+    for (int k = 0; k < b.nProps; ++k) {
+        if (!exists(b.props[k])) continue;
+        const Vector3 pc = coords(b.props[k]);
+        if (dist(pc, c) > 60.f) continue;
+        float gz;
+        if (!groundZ(pc.x, pc.y, pc.z + 5.f, &gz)) continue;  // no collision loaded here yet
+        if (pc.z - gz <= 0.45f) continue;                     // on the road (or lying) already
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(b.props[k], Vector3{pc.x, pc.y, gz}, FALSE, FALSE, FALSE, 0.0f);
+        ENTITY::SET_ENTITY_VELOCITY(b.props[k], Vector3{});
+    }
+}
+
 // Every half-second: recycle whole roadblocks that fell out of the world or were left far behind
 // (the player moved on). Props whose car was destroyed stay as debris until they too are far
 // away. A roadblock the player is sitting in is never touched. With Vehicle Memory on (v2.5), a
@@ -3535,6 +3579,7 @@ void blockPass() {
                 if (exists(b.props[k])) deleteEntity(b.props[k]);
             g_blocks.erase(g_blocks.begin() + (long)i);
         } else {
+            settleBlockProps(b, c);  // v0.3.22: snap any prop that spawned in the air down onto the road
             ++i;
         }
     }
@@ -3543,7 +3588,7 @@ void blockPass() {
 // heading, then every prop at the exact position it actually stood. Returns false when nothing at
 // all spawned — the caller then forgets the record instead of retrying forever.
 bool recallBlock(const VRec& r) {
-    Block b;
+    Block b{};  // v0.3.22: value-init — `Block b;` left nProps/car indeterminate (the AV root cause)
     bool any = false;
     if (r.m) {
         Vehicle out{};
@@ -6427,12 +6472,28 @@ void mainFiber() {
     }
 }
 
+// v0.3.22: runs one queued job under SEH. An access violation inside a job must NOT kill the worker
+// fiber: ViceHook parks a faulted script's fiber forever (core.cpp scriptEntry sets dead = true and
+// never restarts it), so a single AV used to stop every spawn for the rest of the session — the
+// owner's "drive far away and nothing spawns anymore". Kerosene's own worker guards jobs the same way
+// (its "faulted in job" log line); this is the standalone parity. No C++ objects in this function, so
+// __try is legal (C2712) — the job's own objects unwind in the job's frame, not here.
+static bool runJobGuarded(void (*fn)(void*)) {
+    __try {
+        fn(nullptr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 void workerFiber() {
     while (true) {
         if (!g_jobs.empty()) {
-            std::function<void()> job = std::move(g_jobs.front());
+            void (*fn)(void*) = g_jobs.front();
             g_jobs.pop_front();
-            job();
+            if (!runJobGuarded(fn))
+                logLine("Dead City: a job faulted — caught, the worker keeps running (city unaffected)");
         }
         WAIT(0);
     }
