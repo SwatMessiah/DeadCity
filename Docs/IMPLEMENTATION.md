@@ -3,7 +3,7 @@
 > **Internal doc:** the full feature table, the design rationale and the per-version history of the
 > mod. The user-facing front page is [`../README.md`](../README.md).
 >
-> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.20`** (next `0.3.21`).
+> **Versioning (2026-12-20):** the mod is pre-1.0, so the current release is **`0.3.21`** (next `0.3.22`).
 > The history below keeps the old `3.x` / `2.x` numbers for the same work — **v3.9 = 0.3.9**,
 > v3.8 = 0.3.8, v3.7 = 0.3.7, v2.9 = 0.2.9 — and so do the `v3.x` markers in `src/deadcity.cpp`.
 > The single source of the number is the constant `kDeadCityVersion`.
@@ -82,7 +82,7 @@ on-screen menu. See *Standalone build* below; it is the portable build to put on
 ### Police roadblocks
 | Switch | Effect |
 |---|---|
-| **Police Roadblocks** | Roadblocks on the streets around you (default **3**), like the police set them up before the city fell: a **police or military car angled across the road** (cop and military cars ONLY — the 13-model table re-verified against Kerosene's *Police & Service* list on 2026-12-18; boats, the trucks and the tank are out, `patriot3` added as the military car; preset and all) behind a **row of 2–3 barrier props** (concrete, plastic and barricade models only) with **cones, drums and barrels** flanking it. **No cops, no NPCs — cars and props only**, exactly as ordered: no driver, no engine, no task, and none of the police-hold natives involved beyond the usual zero-wanted protection. Full physics stay — ram the barriers or the car, take the police car's wheel. Barrier props come from Kerosene's in-game-verified `objects.txt` *Roadworks & Barriers* models, are **ground-snapped** (leonida's probe; v0.3.19: placed exactly ON the ground, no hover) and made mission entities like every other spawn; the roadblock car follows the same rules as every other spawned car (*Car State* dresses it, ~1 in 7 gets a door left open). A model the game refuses 3× is blacklisted and the rest keep going. Roadblocks 300 m+ behind you are recycled and replaced — with *Vehicle Memory* on the whole block (car + every prop's live spot and rotation) is **remembered** and re-forms exactly where it stood; a roadblock you're sitting in is never touched. Roadblocks keep at least **14 m** apart (v2.9) — fresh and recalled alike — so two barrier rows never pile into one confused mess, and the barrier props are obstacles too (v2.9): no car spawns through a barrier row and no barrier spawns through a car. Switching this on turns *Empty Streets* on automatically. |
+| **Police Roadblocks** | Roadblocks on the streets around you (default **3**), like the police set them up before the city fell: a **police or military car angled across the road** (cop and military cars ONLY — the 13-model table re-verified against Kerosene's *Police & Service* list on 2026-12-18; boats, the trucks and the tank are out, `patriot3` added as the military car; preset and all) behind a **row of 2–3 barrier props** (concrete, plastic and barricade models only) with **cones, drums and barrels** flanking it. **No cops, no NPCs — cars and props only**, exactly as ordered: no driver, no engine, no task, and none of the police-hold natives involved beyond the usual zero-wanted protection. Full physics stay — ram the barriers or the car, take the police car's wheel. Barrier props come from Kerosene's in-game-verified `objects.txt` *Roadworks & Barriers* models, are **ground-snapped** (leonida's probe; v0.3.19: placed exactly ON the ground, no hover; v0.3.21: the ground probe wins over a stale road node at any height within 15 m, and every prop is a physics object with gravity — a barrier that still spawns in the air drops onto the tarmac) and made mission entities like every other spawn; the roadblock car follows the same rules as every other spawned car (*Car State* dresses it, ~1 in 7 gets a door left open). A model the game refuses 3× is blacklisted and the rest keep going. Roadblocks 300 m+ behind you are recycled and replaced — with *Vehicle Memory* on the whole block (car + every prop's live spot and rotation) is **remembered** and re-forms exactly where it stood; a roadblock you're sitting in is never touched. Roadblocks keep at least **14 m** apart (v2.9) — fresh and recalled alike — so two barrier rows never pile into one confused mess, and the barrier props are obstacles too (v2.9): no car spawns through a barrier row and no barrier spawns through a car. Switching this on turns *Empty Streets* on automatically. |
 | **Roadblock Count** | 1–8 roadblocks (saved). |
 
 ### Vehicle memory
@@ -1122,6 +1122,43 @@ Implementation notes, for anyone reading the source:
     shipped to all three game folders (`G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\`,
     `G:\Vodka-v0.9.0-rc4\mods\`), the standalone stays a release artifact in `output\`. All copies
     MD5-verified identical.
+
+- **Roadblock props land ON the road (v0.3.21)** — owner, 2026-12-22: *"make sure you place the
+  concrete / barrels etc AT THE ROAD NOT IN THE AIR … currently almost ALL concrete barriers are
+  like 1m in the air"* + *"trigger a physics trigger so they fall down via gravity"*.
+  - **Root cause.** `propSpot`'s 3 m sanity band was REJECTING a correct ground probe whenever the
+    road node's z was stale: `groundZ` found the real tarmac, `fabsf(gz - at.z) < 3.f` failed
+    against the stale node, and the prop fell back to `node.z` — which sits ~1 m above the road on
+    those nodes — and a dormant prop spawned far out is never simulated down (the v0.3.19 comment
+    says exactly this), so the whole row hovered. Cars were unaffected because `roadSpot` runs them
+    through `surfaceZ` (15 m band) and cars have gravity.
+  - **Fix, two layers.** (1) `propSpot` now probes from `at.z + 5.f` and uses the same generous
+    **15 m band** `surfaceZ` uses, so a correct probe always beats a stale node — at every prop
+    placement (sync `spawnProp` and the async issue path, which ground-snaps at ISSUE time since
+    v0.3.9). (2) Every spawned prop is now a **physics object with gravity**: `placeProp` (sync
+    fresh + sync recall) and `adoptPropInto` (async fresh + async recall, via the collector) both
+    set `SET_ENTITY_DYNAMIC(e, TRUE)` + `SET_ENTITY_HAS_GRAVITY(e, TRUE)` — both natives verified
+    present for build 1794606036 in the ScriptHook VI NativeDB — so anything still airborne drops
+    onto the tarmac the moment it simulates near the player. The owner's suggestion, verbatim.
+  - **v0.3.19 rotation memory kept.** Recalled props still get their exact saved rotation
+    (`SET_ENTITY_ROTATION` after `adoptPropInto` / `placeProp`) — gravity is on, but a prop recorded
+    standing or lying is already at rest at its recorded spot, so it settles in place with the
+    rotation the player left it with. A prop recorded mid-knock (rare) now falls to rest instead of
+    hovering — an improvement, not a regression.
+  - Version **0.3.21** (`kDeadCityVersion`); both builds rebuilt clean, `dumpbin /exports` clean
+    (3 names on the addon, none on the standalone), both binaries carry `0.3.21` and no stale
+    `0.3.20`. `DeadCity.asi` (338,944 bytes, md5 `70fe75a824fb006456b9358660c27487`) shipped to
+    `output\`, `G:\Vodka-v0.8.1\mods\`, `G:\Larp-v1.4-rc.2-windows\mods\` AND the promoted
+    **`G:\Vodka-v0.9.0\mods\`** (the owner's installs moved on: `Vodka-v0.9.0-rc4\mods` is gone —
+    rc4 was promoted to the `Vodka-v0.9.0` final install, ViceHook 0.28.1; `DeadCity.asi` and
+    `DensityBoost.asi` 1.1 were copied there, ProneUnlock 1.0 was already present); the standalone
+    (381,952 bytes, md5 `11bc63f360cb548292043d105f46ab16`) stays a release artifact in `output\`.
+    All copies MD5-verified identical.
+  - **DensityBoost scan re-checked against the new `vodka.exe`** (Conventions rule: a new VODKA
+    build means re-running the thunk-shape check): `G:\Vodka-v0.9.0\vodka.exe` (40,726,528 bytes,
+    SizeOfImage 0x5034000) gives **exactly 5 hits** with the expected 1 single-hit + 2 pair SCALE
+    grouping (hits at raw 0xB20–0xC10 — the same layout as 0.9.0-rc4; 0.8.1 was 0xA90–0xB80), all
+    ORIG slots in-image. The thunk shape did not change — DensityBoost 1.1 works on 0.9.0 as-is.
 
 ---
 

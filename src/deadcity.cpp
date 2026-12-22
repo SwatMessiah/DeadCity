@@ -176,6 +176,15 @@
 // hints show the bound key, and saveConfig writes the canonical name back so an edited entry
 // normalises itself. The Kerosene build is untouched (its menu key is Kerosene's own).
 //
+// v0.3.21: roadblock props land ON the road (owner, 2026-12-22: "make sure you place the concrete /
+// barrels etc AT THE ROAD NOT IN THE AIR ... currently almost ALL concrete barriers are like 1m in the
+// air"). Root cause: propSpot's 3 m sanity band REJECTED a correct ground probe whenever the road
+// node's z was stale, so the prop fell back to node.z + the car lift (~1 m up) and a dormant prop never
+// fell. Two-layer fix: (1) propSpot probes from higher and uses the same generous 15 m band surfaceZ
+// uses, so a correct probe always beats a stale node; (2) every spawned prop (fresh AND recalled, sync
+// AND async) is now a physics object with gravity (SET_ENTITY_DYNAMIC + SET_ENTITY_HAS_GRAVITY), so
+// anything still airborne drops onto the tarmac the moment it simulates near the player.
+//
 // v3.5: the cap counts the LIVING, and the living are always topped up (owner, 2026-12-19: "make
 // sure it always spawns up to 100 regardless how many are remembered -> and when driving back -> the
 // current ones get out of range (remembered) and the old ones if you drive there should
@@ -356,7 +365,7 @@ double g_tNow = 0;
 // NUMBERING (owner, 2026-12-20: "change the version to not like 3.x add a 0 in front like v0.3.x"):
 // the mod is pre-1.0, so 3.8 became 0.3.8 and the next one is 0.3.9. The "v3.x" markers in the
 // comments below are the OLD numbers of the same work: v3.8 == 0.3.8, v3.7 == 0.3.7, and so on.
-const char kDeadCityVersion[] = "0.3.20";
+const char kDeadCityVersion[] = "0.3.21";
 
 // ---------------------------------------------------------------- Kerosene / standalone plumbing
 // The whole city simulation below is identical in both builds; only the plumbing differs. Built as a
@@ -2724,6 +2733,8 @@ void adoptBlockFreshCar(Vehicle v, const Pending& p) {
 void adoptPropInto(Block& b, Entity e, Model* m) {
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(e, TRUE, TRUE);
     ENTITY::SET_ENTITY_VISIBLE(e, TRUE);
+    ENTITY::SET_ENTITY_DYNAMIC(e, TRUE);     // v0.3.21: physics + gravity ...
+    ENTITY::SET_ENTITY_HAS_GRAVITY(e, TRUE); // v0.3.21: ... so the prop settles onto the road
     if (b.nProps < 6) {
         b.props[b.nProps] = e;
         b.pmodel[b.nProps] = m;
@@ -3246,11 +3257,15 @@ const int kBlockMax = 12;                                 // hard cap, like the 
 const float kBlockCarOff = 5.5f;
 
 // A prop, kept like every other spawn: mission entity (the game won't clean it up), visible.
+// v0.3.21: also a physics object with gravity, so a barrier/cone/barrel that spawns a hair off the
+// tarmac (stale node, failed probe) FALLS onto the road when it simulates instead of hovering.
 bool placeProp(const Model* m, const Vector3& at, Entity& out) {
     Object o{};
     if (!spawnObjectT(m->key, at, &o)) return false;
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(o, TRUE, TRUE);
     ENTITY::SET_ENTITY_VISIBLE(o, TRUE);
+    ENTITY::SET_ENTITY_DYNAMIC(o, TRUE);
+    ENTITY::SET_ENTITY_HAS_GRAVITY(o, TRUE);
     out = o;
     return true;
 }
@@ -3269,7 +3284,14 @@ bool placeProp(const Model* m, const Vector3& at, Entity& out) {
 void propSpot(const Vector3& at, Vector3& out) {
     out = at;
     float gz;
-    if (groundZ(at.x, at.y, at.z + 2.f, &gz) && fabsf(gz - at.z) < 3.f) out.z = gz;
+    // v0.3.21 (owner: "almost ALL concrete barriers are like 1m in the air"): the node's z is a hint,
+    // not the tarmac, and the old 3 m sanity band was REJECTING a correct probe whenever the node was
+    // stale — leaving the prop at node.z + the car lift (~1 m up), and a dormant prop never falls. Now
+    // the probe starts higher (the ground is found even when `at` sits below the road) and uses the same
+    // generous 15 m band surfaceZ uses, so a correct probe always wins over a stale node. The second
+    // net is gravity + dynamic on the prop itself (placeProp / adoptPropInto): anything still spawned
+    // in the air drops onto the tarmac the moment it simulates near the player.
+    if (groundZ(at.x, at.y, at.z + 5.f, &gz) && fabsf(gz - at.z) < 15.f) out.z = gz;
 }
 bool spawnProp(const Model* m, const Vector3& at, Entity& out) {
     Vector3 spot;
